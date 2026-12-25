@@ -1,0 +1,155 @@
+// 数据合同：Project → Episode CanvasDocument → Node/Take（设计方案 §8.1）
+export type NodeType =
+  | "source" | "outline" | "character" | "scene" | "prop" | "script"
+  | "staging" | "segment" | "image" | "video" | "voice" | "editor" | "qc" | "text" | "group";
+
+export type NodeStatus = "idle" | "waiting" | "queued" | "running" | "completed" | "error" | "stale";
+
+export type LaneId = "adapt" | "assets" | "script" | "staging" | "storyboard" | "film";
+
+export const LANES: { id: LaneId; label: string; y: number }[] = [
+  { id: "adapt", label: "① 改编泳道", y: 0 },
+  { id: "assets", label: "② 资产泳道", y: 210 },
+  { id: "script", label: "③ 剧本泳道", y: 420 },
+  { id: "staging", label: "④ 站位泳道", y: 630 },
+  { id: "storyboard", label: "⑤ 分镜泳道", y: 840 },
+  { id: "film", label: "⑥ 成片泳道", y: 1050 },
+];
+
+export const NODE_TYPE_LABEL: Record<NodeType, string> = {
+  source: "小说源", outline: "大纲", character: "角色", scene: "场景", prop: "道具",
+  script: "剧本", staging: "站位", segment: "分镜段", image: "图片", video: "视频",
+  voice: "配音", editor: "剪辑", qc: "QC", text: "文本", group: "组",
+};
+
+/** 连线引用角色（§3.3 类型化引用） */
+export type RefRole =
+  | "beat-claim" | "character-ref" | "scene-ref" | "prop-ref"
+  | "first-frame" | "last-frame" | "voice" | "blocking" | "upstream" | "structure";
+
+export const REF_ROLE_LABEL: Record<RefRole, string> = {
+  "beat-claim": "节拍认领", "character-ref": "角色参考", "scene-ref": "场景参考",
+  "prop-ref": "道具参考", "first-frame": "首帧", "last-frame": "尾帧",
+  voice: "音色", blocking: "走位", upstream: "上游素材", structure: "结构引用",
+};
+
+export interface Take {
+  id: string;
+  createdAt: string;
+  model: string;
+  providerId: string;
+  prompt: string;
+  params: Record<string, unknown>;
+  inputFingerprint: string;
+  output: string; // 资产 storageKey 或 Mock 占位描述，不存 base64
+  cost: number; // 元
+}
+
+export interface GateResult {
+  gateId: string;
+  stage: string;
+  passed: boolean;
+  message: string;
+  nodeId?: string;
+}
+
+export interface CanvasNode {
+  id: string;
+  type: NodeType;
+  title: string;
+  lane: LaneId;
+  position: { x: number; y: number };
+  status: NodeStatus;
+  staleReason?: string;
+  model?: string;
+  providerId?: string;
+  /** 领域字段：按 type 不同（五件套/节拍流/切/锚点版本等） */
+  data: Record<string, unknown>;
+  takes: Take[];
+  activeTakeIndex: number;
+  lastCost: number;
+  gateResults: GateResult[];
+  revision: number;
+}
+
+export interface CanvasEdge {
+  id: string;
+  source: string;
+  target: string;
+  role: RefRole;
+  /** beat-claim 携带 [sceneIndex, beatStart, beatEnd]；参考类携带变体选择 */
+  payload?: Record<string, unknown>;
+}
+
+export type ConfirmGateId = "skeleton" | "anchor" | "quote" | "final-review";
+
+export interface ConfirmGate {
+  id: ConfirmGateId;
+  label: string;
+  approved: boolean;
+  approvedAt?: string;
+}
+
+export interface QuoteLine {
+  nodeId: string;
+  title: string;
+  kind: "video" | "voice" | "image";
+  model: string;
+  spec: string;
+  unitPrice: number;
+  quantity: number;
+  subtotal: number;
+}
+
+export interface Quote {
+  id: string;
+  idempotencyKey: string;
+  createdAt: string;
+  lines: QuoteLine[];
+  total: number;
+  budget: number;
+  status: "pending" | "approved" | "executed" | "rejected";
+}
+
+export interface LedgerEntry {
+  id: string;
+  at: string;
+  nodeId: string;
+  kind: "estimate" | "charge" | "refund";
+  amount: number;
+  note: string;
+  idempotencyKey: string;
+}
+
+export interface ProviderConfig {
+  id: string;
+  name: string;
+  /** 渠道/分组/Key/用途/调用脚本五层（§7.1），Key 只存本地浏览器 */
+  channel: string;
+  group: string;
+  apiKey: string;
+  purposes: ("text" | "image" | "video" | "voice")[];
+  script: string;
+  enabled: boolean;
+}
+
+export interface Project {
+  id: string;
+  title: string;
+  meta: { genre: string; episodes: number; episodeSeconds: number; aspect: string; style: string; budget: number };
+  novel: { text: string; chapters: number };
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+  confirmGates: ConfirmGate[];
+  quotes: Quote[];
+  ledger: LedgerEntry[];
+  providers: ProviderConfig[];
+  revision: number;
+}
+
+export const uid = (p = "id") => `${p}-${Math.random().toString(36).slice(2, 9)}`;
+export const fingerprint = (s: string) => {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h.toString(16).padStart(8, "0");
+};
