@@ -102,6 +102,19 @@
 
 `Quote.status`：`pending` → `approved` → `executed`（全部任务成功时）/ `rejected`。
 
+### 局部重生成（候选 → 对比 → 接受/回退）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/nodes/{id}/regenerate` | 生成局部新版本**候选（不落库）** `{scope, instruction?, mode?, providerId?, model?, projectId?, confirmQuote?}`。`mode=direct` 同条件再出一版；`mode=instructed` 带一句话意见重写（缺 instruction 返回 `400 missing_instruction`，不传 mode 时有意见自动 instructed）。返回 `{requiresQuote, quote, candidate, scope, oldValue, projectId, nodeId}`，candidate 含 `oldValue/newValue/cost/baseRevision` 供左右对比。文本走 LLM 适配器（providerId 默认 `mock`，Mock 文案与旧版有差异且呼应意见；真实 provider 无 Key `400 missing_key`）。**图片（scope=image）先报价**：未传 `confirmQuote:true` 只返回 `{requiresQuote:true, quote, candidate:null}` 不调用生图；确认后再调一次才出候选。嵌套别名 `POST /api/projects/{id}/nodes/{nodeId}/regenerate` 等价 |
+| POST | `/api/nodes/{id}/regenerate/accept` | 接受候选 `{candidate}`：替换该局部字段、写版本历史、下游全部标 `stale`、对应确认门及之后回退待确认、费用入账（ledger charge）。返回 `{node, version, staleNodeIds, rolledBackGates, ledgerEntry, projectId}`。同一候选重复接受 `409 already_accepted` 不重复扣费；节点 revision 已变 `409 revision_conflict` 需重新生成候选。嵌套别名同上 |
+| GET | `/api/nodes/{id}/versions?projectId=` | 版本历史 `{projectId, nodeId, revision, versions[]}`，每条含 scope/before/after/instruction/mode/providerId/model/cost/source |
+| POST | `/api/nodes/{id}/versions/rollback` | 回退 `{versionId, projectId?}`：恢复到该版本 `before` 的值，追加一条 `source:"rollback"` 版本，下游标 stale、确认门回退，不收费 |
+
+`scope` 局部范围：大纲五件套 `outline.adaptation` / `outline.characters` / `outline.shuangdian`（爽点表）/ `outline.episodeSynopsis` / `outline.assetList`；`hook` 钩子、`suspense` 悬念；`character`/`setting`/`profile` 角色场景道具设定；`beat`/`beats` 节拍流、`dialogue` 台词、`shot`/`shots` 分镜切，带索引只改一项：`beat.1` / `dialogue.0` / `shot.2`；`image` 资产图（角色锚点/场景空镜/道具白底图，接受时角色 `anchorVersion` +1）；其它 `data` 内已存在的点路径也可。未知 scope `400 invalid_scope`。节点 id 跨项目重名时传 `projectId`，否则 `409 ambiguous_node`。
+
+确认门回退映射：大纲/钩子/悬念 → `skeleton` 起；资产/图片 → `anchor` 起；剧本/站位/分镜 → `quote` 起；其余 → `final-review`。费用：文本按 token 示意价、图片按张示意价，**accept 时才入账**，丢弃候选不收费。
+
 ### 任务
 
 | 方法 | 路径 | 说明 |
@@ -281,6 +294,8 @@ queued ──领取执行──▶ running ──适配器成功──▶ succee
 | 404 | `not_found` | 项目/集/节点/连线/take/任务/供应商不存在（message 点名哪类） |
 | 409 | `conflict` | 集号已存在 / 节点 id 已存在 / 项目 id 已存在（导入与建项目时自动换新 id，不返回此错） |
 | 409 | `invalid_state` | 状态不允许该操作（如重试非 failed 任务） |
+| 400 | `invalid_scope` / `missing_instruction` / `missing_candidate` / `missing_version` | 局部重生成参数问题 |
+| 409 | `already_accepted` / `revision_conflict` / `ambiguous_node` | 候选重复接受 / 节点已被改需重新生成 / 节点 id 跨项目重名需传 projectId |
 | 500 | `internal` | 服务器内部错误（message 为异常信息） |
 
 ### 任务 `error.code`（任务 failed 时记录，非 HTTP 错误）

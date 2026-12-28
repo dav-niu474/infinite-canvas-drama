@@ -436,6 +436,112 @@ paths:
         '201': { $ref: '#/components/responses/TaskOk' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/nodes/{id}/regenerate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [generation]
+      summary: 局部重生成候选（不落库；图片未 confirmQuote 只回报价）
+      operationId: regenerateNode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegenerateInput' }
+      responses:
+        '200':
+          description: 图片待确认报价（requiresQuote=true, candidate=null）
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/RegenResult' } } }
+        '201':
+          description: 新版本候选（oldValue/newValue 对比，accept 前不落库）
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/RegenResult' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/nodes/{id}/regenerate/accept:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [generation]
+      summary: 接受局部重生成候选（替换+版本历史+下游 stale+确认门回退+入账）
+      operationId: acceptRegenerate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [candidate]
+              properties:
+                candidate: { $ref: '#/components/schemas/RegenCandidate' }
+                projectId: { type: string }
+      responses:
+        '200':
+          description: node + version + staleNodeIds + rolledBackGates + ledgerEntry
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/RegenAcceptResult' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/nodes/{id}/versions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+      - name: projectId
+        in: query
+        schema: { type: string }
+    get:
+      tags: [generation]
+      summary: 节点局部版本历史
+      operationId: listNodeVersions
+      responses:
+        '200':
+          description: versions 列表
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/VersionsResponse' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/nodes/{id}/versions/rollback:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [generation]
+      summary: 回退到某版本之前的值（追加 rollback 版本，不收费）
+      operationId: rollbackNodeVersion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [versionId]
+              properties:
+                versionId: { type: string }
+                projectId: { type: string }
+      responses:
+        '200':
+          description: node + version + staleNodeIds + rolledBackGates
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/RegenAcceptResult' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/projects/{id}/tasks:
     parameters: [{ $ref: '#/components/parameters/ProjectId' }]
     get:
@@ -1113,3 +1219,90 @@ components:
         channel: { type: string }
         group: { type: string }
         script: { type: string }
+    RegenerateInput:
+      type: object
+      required: [scope]
+      properties:
+        scope:
+          type: string
+          description: 局部范围，如 outline.shuangdian / hook / character / setting / beat / beat.1 / dialogue / shot.0 / image
+          example: outline.shuangdian
+        instruction: { type: string, description: 修改意见（mode=instructed 必填） }
+        mode: { type: string, enum: [direct, instructed] }
+        providerId: { type: string, default: mock, description: 文本 LLM 或生图适配器 id }
+        model: { type: string }
+        projectId: { type: string, description: 节点 id 跨项目重名时必填 }
+        confirmQuote: { type: boolean, default: false, description: 图片 scope 确认报价后才生成 }
+    RegenCandidate:
+      type: object
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        nodeId: { type: string }
+        scope: { type: string }
+        path: { type: array, items: {} }
+        oldValue: {}
+        newValue: {}
+        instruction: { type: string }
+        mode: { type: string, enum: [direct, instructed] }
+        providerId: { type: string }
+        model: { type: string }
+        cost: { type: number, description: accept 时入账金额（元） }
+        baseRevision: { type: integer }
+        createdAt: { type: string, format: date-time }
+    RegenResult:
+      type: object
+      properties:
+        requiresQuote: { type: boolean }
+        quote:
+          nullable: true
+          type: object
+          properties:
+            kind: { type: string, enum: [image] }
+            model: { type: string }
+            spec: { type: string }
+            unitPrice: { type: number }
+            quantity: { type: integer }
+            total: { type: number }
+            currency: { type: string, enum: [CNY] }
+        candidate:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/RegenCandidate' }]
+        scope: { type: string }
+        oldValue: {}
+        projectId: { type: string }
+        nodeId: { type: string }
+    NodeVersion:
+      type: object
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        scope: { type: string }
+        before: {}
+        after: {}
+        instruction: { type: string }
+        mode: { type: string, enum: [direct, instructed] }
+        providerId: { type: string }
+        model: { type: string }
+        cost: { type: number }
+        source: { type: string, enum: [regenerate, rollback] }
+        candidateId: { type: string }
+        rolledBackFrom: { type: string }
+    RegenAcceptResult:
+      type: object
+      properties:
+        node: { $ref: '#/components/schemas/CanvasNode' }
+        version: { $ref: '#/components/schemas/NodeVersion' }
+        staleNodeIds: { type: array, items: { type: string } }
+        rolledBackGates: { type: array, items: { type: string } }
+        ledgerEntry:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/LedgerEntry' }]
+        projectId: { type: string }
+    VersionsResponse:
+      type: object
+      properties:
+        projectId: { type: string }
+        nodeId: { type: string }
+        revision: { type: integer }
+        versions: { type: array, items: { $ref: '#/components/schemas/NodeVersion' } }

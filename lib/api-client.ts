@@ -1,6 +1,6 @@
 import type {
   CanvasEdge, CanvasNode, ConfirmGate, Episode, GateResult, LedgerEntry,
-  NodeType, Project, ProviderConfig, Quote, RefRole, Take,
+  NodeType, NodeVersion, Project, ProviderConfig, Quote, RefRole, Take,
 } from "./types";
 
 /**
@@ -106,6 +106,23 @@ export interface ActivateTakeResult {
   activeTakeIndex: number;
   take: Take;
 }
+
+export interface RegenCandidate {
+  id: string; projectId: string; nodeId: string; scope: string;
+  path: (string | number)[]; oldValue: unknown; newValue: unknown;
+  instruction?: string; mode: "direct" | "instructed";
+  providerId: string; model: string; cost: number; baseRevision: number; createdAt: string;
+}
+export interface RegenResult {
+  requiresQuote: boolean;
+  quote: { kind: "image"; model: string; spec: string; unitPrice: number; quantity: number; total: number; currency: "CNY" } | null;
+  candidate: RegenCandidate | null; scope: string; oldValue: unknown; projectId: string; nodeId: string;
+}
+export interface RegenAcceptResult {
+  node: CanvasNode; version: NodeVersion; staleNodeIds: string[];
+  rolledBackGates: string[]; ledgerEntry: LedgerEntry | null; projectId: string;
+}
+export interface VersionsResponse { projectId: string; nodeId: string; revision: number; versions: NodeVersion[] }
 
 export interface DeleteResult {
   deleted: boolean;
@@ -258,6 +275,11 @@ export interface ApiClient {
   listTakes(projectId: string, nodeId: string): Promise<TakesResponse>;
   activateTake(projectId: string, nodeId: string, takeId: string): Promise<ActivateTakeResult>;
   getLedger(projectId: string): Promise<LedgerResponse>;
+  /** 局部重生成候选（不落库；图片未 confirmQuote 只回报价） */
+  regenerateNode(nodeId: string, input: { scope: string; instruction?: string; mode?: "direct" | "instructed"; providerId?: string; model?: string; projectId?: string; confirmQuote?: boolean }): Promise<RegenResult>;
+  acceptRegenerate(nodeId: string, candidate: RegenCandidate): Promise<RegenAcceptResult>;
+  listNodeVersions(nodeId: string, projectId?: string): Promise<VersionsResponse>;
+  rollbackNodeVersion(nodeId: string, versionId: string, projectId?: string): Promise<RegenAcceptResult>;
   listProviders(): Promise<SanitizedProvider[]>;
   saveProvider(input: ProviderInput): Promise<SaveProvidersResult>;
   saveProviders(inputs: ProviderInput[]): Promise<SaveProvidersResult>;
@@ -390,6 +412,12 @@ export function createApiClient(baseUrl = "", fetchFn: FetchFn = (...a) => fetch
       request("POST", `/api/projects/${enc(pid)}/nodes/${enc(nodeId)}/takes/${enc(takeId)}/activate`, {}),
 
     getLedger: (pid) => request("GET", `/api/projects/${enc(pid)}/ledger`),
+    regenerateNode: (nodeId, input) => request("POST", `/api/nodes/${enc(nodeId)}/regenerate`, input),
+    acceptRegenerate: (nodeId, candidate) => request("POST", `/api/nodes/${enc(nodeId)}/regenerate/accept`, { candidate }),
+    listNodeVersions: (nodeId, projectId) =>
+      request("GET", `/api/nodes/${enc(nodeId)}/versions${projectId ? `?projectId=${enc(projectId)}` : ""}`),
+    rollbackNodeVersion: (nodeId, versionId, projectId) =>
+      request("POST", `/api/nodes/${enc(nodeId)}/versions/rollback`, { versionId, projectId }),
 
     listProviders: () => request("GET", "/api/providers"),
     saveProvider: (input) => request("PUT", "/api/providers", input),

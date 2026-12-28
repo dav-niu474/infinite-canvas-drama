@@ -1,0 +1,204 @@
+import { describe, expect, it } from "vitest";
+import { demoProject } from "@/lib/demo";
+import { runGates } from "@/lib/gates";
+import { buildQuote, executeQuote } from "@/lib/project";
+import {
+  CHANGAN_EPISODES, DUKOU_EPISODES, GUIDE_STEPS, NODE_W, STAGES,
+  buildSkeletonProject, changanDemoProject, coverForGenre, extractLeads,
+  findFreeSlot, generateEpisodeContents, hasOverlap, layoutStageNodes,
+  loglineFor, nodeHeight, previewForNode, projectProgress, resolveOverlaps,
+  spentOf, stageIndexForType,
+} from "@/lib/showcase";
+
+describe("封面配色与宣传语（按题材自动生成，稳定无随机）", () => {
+  it("不同题材配色不同，同输入结果稳定", () => {
+    const a = coverForGenre("古装悬疑", "长安夜行人");
+    const b = coverForGenre("古装悬疑", "长安夜行人");
+    const c = coverForGenre("甜宠喜剧", "长安夜行人");
+    expect(a).toEqual(b);
+    expect(a.from).not.toBe(c.from);
+    expect(a.accent).toMatch(/^#/);
+    expect(coverForGenre("", "x").label).toBe("深空灰暖金");
+  });
+  it("宣传语按题材生成且不含占位词", () => {
+    for (const g of ["年代情感", "古装悬疑", "都市逆袭", "科幻末世", ""]) {
+      const s = loglineFor("渡口", g);
+      expect(s.length).toBeGreaterThan(8);
+      expect(s).not.toContain("待定");
+      expect(loglineFor("渡口", g)).toBe(s);
+    }
+  });
+});
+
+describe("主演提取", () => {
+  it("从角色节点提取姓名与定位", () => {
+    const leads = extractLeads(demoProject().nodes);
+    expect(leads.map((l) => l.name)).toEqual(["沈青禾", "陆则明", "船夫老周"]);
+    expect(leads[0].role).toBe("女主");
+  });
+  it("无角色节点时回退大纲人物卡", () => {
+    const p = changanDemoProject();
+    const leads = extractLeads(p.nodes.filter((n) => n.type !== "character"));
+    expect(leads.map((l) => l.name)).toContain("裴行之");
+  });
+});
+
+describe("十阶段布局与防重叠", () => {
+  it("阶段顺序为大纲→QC 十列，类型映射正确", () => {
+    expect(STAGES.map((s) => s.label)).toEqual(
+      ["大纲", "角色", "美术", "剧本", "站位", "分镜", "生成", "配音", "剪辑", "QC"]);
+    expect(stageIndexForType("outline")).toBe(0);
+    expect(stageIndexForType("video")).toBe(6);
+    expect(stageIndexForType("qc")).toBe(9);
+  });
+  it("layoutStageNodes 同列不重叠、列 x 递增", () => {
+    const p = demoProject();
+    const layout = layoutStageNodes(p.nodes);
+    const placed = p.nodes.map((n) => ({ ...n, position: layout[n.id] }));
+    expect(hasOverlap(placed)).toBe(false);
+    const outlineX = layout[p.nodes.find((n) => n.type === "outline")!.id].x;
+    const videoX = layout[p.nodes.find((n) => n.type === "video")!.id].x;
+    expect(videoX).toBeGreaterThan(outlineX);
+  });
+  it("resolveOverlaps 把重叠节点推开且不改 x", () => {
+    const nodes = [
+      { id: "a", type: "segment" as const, position: { x: 100, y: 100 } },
+      { id: "b", type: "segment" as const, position: { x: 100, y: 120 } },
+      { id: "c", type: "voice" as const, position: { x: 900, y: 100 } },
+    ];
+    expect(hasOverlap(nodes)).toBe(true);
+    const out = resolveOverlaps(nodes);
+    expect(out.b.x).toBe(100);
+    expect(out.b.y).toBeGreaterThanOrEqual(100 + nodeHeight(nodes[0]));
+    expect(out.c).toEqual({ x: 900, y: 100 });
+    expect(hasOverlap(nodes.map((n) => ({ ...n, position: out[n.id] })))).toBe(false);
+    expect(NODE_W).toBeGreaterThan(0);
+  });
+  it("findFreeSlot 落在其阶段列底部空位", () => {
+    const p = demoProject();
+    const slot = findFreeSlot(p.nodes, "video");
+    const videos = p.nodes.filter((n) => n.type === "video");
+    expect(slot.x).toBe(videos[0].position.x);
+    expect(slot.y).toBeGreaterThan(Math.max(...videos.map((v) => v.position.y)));
+  });
+  it("节点预览占位带渐变、字形与比例", () => {
+    const seg = demoProject().nodes.find((n) => n.type === "segment")!;
+    const pv = previewForNode(seg, "年代情感", "9:16");
+    expect(pv.gradient).toContain("linear-gradient");
+    expect(pv.ratio).toBe("9:16");
+    expect(pv.caption).toContain("石阶");
+  });
+});
+
+describe("分集真实内容生成", () => {
+  it("《渡口》前 6 集手写梗概具体、无占位词", () => {
+    expect(DUKOU_EPISODES.length).toBeGreaterThanOrEqual(6);
+    for (const c of DUKOU_EPISODES.slice(0, 6)) {
+      expect(c.synopsis.length).toBeGreaterThan(30);
+      expect(c.hook.length).toBeGreaterThan(3);
+      expect(c.suspense).toContain("？");
+      expect(JSON.stringify(c)).not.toMatch(/待定|待设定/);
+    }
+  });
+  it("生成器为任意集数产出具体梗概且引用主角名", () => {
+    const contents = generateEpisodeContents({ title: "测试剧", genre: "都市逆袭", episodes: 24 });
+    expect(contents).toHaveLength(24);
+    for (const c of contents) {
+      expect(c.synopsis.length).toBeGreaterThan(30);
+      expect(JSON.stringify(c)).not.toMatch(/待定|待设定/);
+      expect(c.intensity).toBeGreaterThanOrEqual(50);
+      expect(c.intensity).toBeLessThanOrEqual(99);
+    }
+    expect(contents[0].synopsis).toContain("江晚棠");
+    // 结果稳定
+    expect(generateEpisodeContents({ title: "测试剧", genre: "都市逆袭", episodes: 24 })).toEqual(contents);
+  });
+  it("手写内容优先，超出部分续写", () => {
+    const contents = generateEpisodeContents({
+      title: "渡口", genre: "年代情感", episodes: 60, handwritten: DUKOU_EPISODES,
+    });
+    expect(contents).toHaveLength(60);
+    expect(contents[0].title).toBe("夜渡重逢");
+    expect(contents[59].synopsis.length).toBeGreaterThan(30);
+  });
+});
+
+describe("新建项目骨架（五件套初稿 + 视频节点）", () => {
+  const p = buildSkeletonProject({
+    title: "雾桥", genre: "悬疑推理", episodes: 18, episodeSeconds: 90,
+    aspect: "9:16", budget: 100, novelText: "第一章 雾起\n桥洞下传来敲击声。",
+  });
+  it("五件套齐全且过质量门", () => {
+    const failed = runGates(p).filter((r) => !r.passed);
+    expect(failed, JSON.stringify(failed)).toEqual([]);
+    const outline = p.nodes.find((n) => n.type === "outline")!;
+    expect(outline.data.logline).toBeTruthy();
+    expect((outline.data.characterCards as unknown[]).length).toBe(3);
+    expect((outline.data.hookCurve as unknown[]).length).toBe(18);
+    expect(JSON.stringify(outline.data)).not.toMatch(/待定|待设定/);
+  });
+  it("每分镜段对应一个视频节点，集梗概写入 episodes", () => {
+    const segs = p.nodes.filter((n) => n.type === "segment");
+    const videos = p.nodes.filter((n) => n.type === "video");
+    expect(videos).toHaveLength(segs.length);
+    for (const v of videos) {
+      expect(segs.some((s) => s.id === v.data.segmentId)).toBe(true);
+      expect(p.edges.some((e) => e.source === v.data.segmentId && e.target === v.id)).toBe(true);
+    }
+    expect(p.episodes).toHaveLength(18);
+    expect(p.episodes![0].synopsis!.length).toBeGreaterThan(30);
+    expect(p.episodes![0].hook).toBeTruthy();
+    expect(p.episodes![17].suspense).toBeTruthy();
+  });
+  it("报价仍按分镜段+配音计，生成后视频节点同步完成", async () => {
+    const q = buildQuote(p);
+    expect(q.lines).toHaveLength(4);
+    const done = await executeQuote(p, q);
+    expect(done.nodes.filter((n) => n.type === "video").every((n) => n.status === "completed")).toBe(true);
+    expect(done.nodes.filter((n) => n.type === "video").every((n) => n.takes.length === 1)).toBe(true);
+    expect(spentOf(done)).toBeCloseTo(q.total);
+  });
+  it("角色三视图完整三格", () => {
+    for (const c of p.nodes.filter((n) => n.type === "character")) {
+      expect(c.data.views).toHaveLength(3);
+    }
+  });
+});
+
+describe("演示案例《长安夜行人》", () => {
+  const p = changanDemoProject();
+  it("12 集、主角与关键资产齐全、过质量门", () => {
+    expect(p.meta.episodes).toBe(12);
+    expect(p.episodes).toHaveLength(12);
+    expect(extractLeads(p.nodes).map((l) => l.name)).toEqual(["裴行之", "沈砚", "老刘"]);
+    expect(p.nodes.some((n) => n.title.includes("长安夜街"))).toBe(true);
+    expect(p.nodes.some((n) => n.title.includes("铜更牌"))).toBe(true);
+    expect(p.novel.text).toContain("铜更牌");
+    const failed = runGates(p).filter((r) => !r.passed);
+    expect(failed, JSON.stringify(failed)).toEqual([]);
+    expect(CHANGAN_EPISODES).toHaveLength(12);
+    expect(p.episodes![0].synopsis).toContain("铜更牌");
+  });
+  it("引导 8 步顺序完整", () => {
+    expect(GUIDE_STEPS.map((s) => s.title)).toEqual(
+      ["立项", "拍板骨架", "定锚点", "剧本分镜质量门", "报价批准", "生成", "剪辑 QC", "成片导出"]);
+    for (const s of GUIDE_STEPS) {
+      expect(s.desc.length).toBeGreaterThan(20);
+      expect(s.action.length).toBeGreaterThan(2);
+    }
+  });
+});
+
+describe("演示集《渡口》同步后结构", () => {
+  it("60 集带梗概、视频节点补齐、进度可算", () => {
+    const p = demoProject();
+    expect(p.episodes).toHaveLength(60);
+    expect(p.episodes!.slice(0, 6).every((e) => (e.synopsis ?? "").length > 30)).toBe(true);
+    expect(p.episodes![1].status).toBe("empty");
+    expect(p.nodes.filter((n) => n.type === "video")).toHaveLength(3);
+    const prog = projectProgress(p);
+    expect(prog.totalEpisodes).toBe(60);
+    expect(prog.percent).toBeGreaterThan(0);
+    expect(prog.budget).toBe(60);
+  });
+});

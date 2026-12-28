@@ -240,6 +240,32 @@ export async function runTask(taskId: string): Promise<Task> {
           node.staleReason = undefined;
           node.lastCost = cost;
           node.revision += 1;
+          // 分镜段 ↔ 视频节点同步：报价按分镜段计价，生成产出落在对应视频节点（不重复扣费）
+          const linked = project.edges
+            .filter((e) => e.source === node.id && e.role === "upstream")
+            .map((e) => project.nodes.find((n) => n.id === e.target))
+            .filter((n) => n?.type === "video");
+          if (node.type === "video" && typeof node.data.segmentId === "string") {
+            const seg = project.nodes.find((n) => n.id === node.data.segmentId);
+            if (seg) linked.push(seg);
+          }
+          for (const v of linked) {
+            if (!v || v.id === node.id) continue;
+            if (!v.takes.some((t) => t.params?.taskId === task.id)) {
+              v.takes.push({
+                id: uid("take"), createdAt: new Date().toISOString(),
+                model: output.model, providerId: task.providerId,
+                prompt: claimed.prompt ?? "",
+                params: { taskId: task.id, kind: task.kind, syncedFrom: node.id },
+                inputFingerprint: fingerprint(`${claimed.prompt ?? ""}|synced`),
+                output: output.output, cost: 0,
+              });
+              v.activeTakeIndex = v.takes.length - 1;
+            }
+            v.status = "completed";
+            v.staleReason = undefined;
+            v.revision += 1;
+          }
         }
         if (!project.ledger.some((l) => l.idempotencyKey === task.idempotencyKey && l.kind === "charge")) {
           project.ledger.push({

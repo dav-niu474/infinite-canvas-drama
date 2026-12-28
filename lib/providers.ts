@@ -23,6 +23,8 @@ export interface ProviderAdapter {
 export const PRICES = {
   videoPerSecond: 0.25, // 标准档示意价，以渠道实时价为准
   voicePerChar: 0.003,
+  imagePerImage: 0.15, // 生图示意价 元/张
+  textPer1kTokens: 0.004, // 文本示意价 元/千 token
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

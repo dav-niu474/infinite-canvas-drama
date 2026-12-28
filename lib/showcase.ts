@@ -1,0 +1,678 @@
+import type {
+  CanvasEdge, CanvasNode, Episode, LaneId, NodeType, Project, ProviderConfig,
+} from "./types";
+import { uid } from "./types";
+
+/**
+ * 展示层纯函数与内容生成器（无外部图片依赖、无随机不确定性）：
+ * 封面配色 / 宣传语 / 主演提取 / 十阶段布局 / 防重叠 / 分集真实内容 / 五件套初稿 /
+ * 新建项目骨架 / 演示案例《长安夜行人》。
+ * 生成内容为 Mock 初稿（界面明说），真实生成仍走服务端 API + 供应商。
+ */
+
+/* ---------------- 封面配色与宣传语 ---------------- */
+
+export interface CoverPalette {
+  from: string; via: string; to: string; accent: string; ink: string; label: string;
+}
+
+const PALETTES: { match: RegExp; label: string; variants: [string, string, string, string][] }[] = [
+  { match: /悬疑|推理|犯罪|惊悚|谍战/, label: "夜幕悬疑", variants: [
+    ["#0b1220", "#16283c", "#2c2113", "#d8a94e"], ["#101014", "#1d2433", "#33241a", "#c9a15a"],
+    ["#0a1512", "#17302a", "#2a2113", "#d4af5f"]] },
+  { match: /年代|情感|爱情|言情/, label: "岁月暖金", variants: [
+    ["#241a14", "#4a2f22", "#7a5230", "#e3b96e"], ["#20161c", "#472b33", "#7c4a3a", "#e0b47c"],
+    ["#1c1a14", "#3d3423", "#6e5636", "#dcb26a"]] },
+  { match: /古装|武侠|仙侠|历史|宫廷/, label: "水墨鎏金", variants: [
+    ["#101711", "#22352a", "#4a3d22", "#d9b45c"], ["#141019", "#2c2340", "#54402a", "#d3a95e"],
+    ["#0f151c", "#1f3346", "#4c3a20", "#dbb968"]] },
+  { match: /科幻|末世|未来|机甲/, label: "深空霓虹", variants: [
+    ["#0b0e1e", "#1c2350", "#3a2a5e", "#8fd0ff"], ["#0a141c", "#123a4a", "#274b5e", "#7fe0d4"],
+    ["#140d20", "#2e1c50", "#4a2a6e", "#c9a7ff"]] },
+  { match: /都市|职场|商战|逆袭/, label: "都市深灰", variants: [
+    ["#14171d", "#232a36", "#3d3423", "#d8b25e"], ["#12161c", "#1f2c3a", "#3a2f22", "#cfa856"],
+    ["#17151c", "#2a2436", "#40342a", "#dcb96e"]] },
+  { match: /喜剧|甜宠|青春|校园/, label: "暖阳轻喜", variants: [
+    ["#2a1c16", "#5e3a28", "#96603a", "#ffd28a"], ["#241a20", "#54303e", "#8a5560", "#ffc4a3"],
+    ["#1e2014", "#47502a", "#7a7a3e", "#f2dc8a"]] },
+  { match: /家庭|伦理|乡村|生活/, label: "人间烟火", variants: [
+    ["#1d1812", "#3e3122", "#6b5136", "#e2bc7a"], ["#181c16", "#323e2c", "#5c5236", "#dcc084"]] },
+];
+
+const DEFAULT_PALETTE: CoverPalette = {
+  from: "#15171c", via: "#232833", to: "#3d3423", accent: "#d8b25e", ink: "#f3ead8", label: "深空灰暖金",
+};
+
+function hashText(s: string): number {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+export function stripTitle(title: string): string {
+  return title.replace(/[《》]/g, "").split("·")[0].trim() || "未命名";
+}
+
+/** 按题材自动生成封面配色（同题材同片名结果稳定，不同片名在变体间轮换） */
+export function coverForGenre(genre: string, title = ""): CoverPalette {
+  const hit = PALETTES.find((p) => p.match.test(genre ?? ""));
+  if (!hit) return DEFAULT_PALETTE;
+  const [from, via, to, accent] = hit.variants[hashText(title || genre) % hit.variants.length];
+  return { from, via, to, accent, ink: "#f3ead8", label: hit.label };
+}
+
+export function coverGradient(p: CoverPalette): string {
+  return `linear-gradient(160deg, ${p.from} 0%, ${p.via} 55%, ${p.to} 130%)`;
+}
+
+const LOGLINES: { match: RegExp; lines: string[] }[] = [
+  { match: /悬疑|推理|犯罪|惊悚|谍战/, lines: [
+    "每一次敲门，都离真相更近，也离危险更近。",
+    "所有人都在说谎，只有细节不会。",
+    "夜里藏起来的事，天亮之前必须有个交代。"] },
+  { match: /年代|情感|爱情|言情/, lines: [
+    "错过的那几年，要用余生慢慢补回来。",
+    "一封没寄出的信，牵着两个人走过半生。",
+    "岁月把人推远，又在渡口把人推回来。"] },
+  { match: /古装|武侠|仙侠|历史|宫廷/, lines: [
+    "江湖夜雨十年灯，一剑挑开旧山河。",
+    "庙堂之上无真话，江湖之远有真心。",
+    "这一局棋，下了整整一代人。"] },
+  { match: /科幻|末世|未来|机甲/, lines: [
+    "当信号熄灭，人类最后的火种由谁守护。",
+    "他们造出了答案，却没准备好面对问题。",
+    "在废墟之上，重新学会做人。"] },
+  { match: /都市|职场|商战|逆袭/, lines: [
+    "从谷底爬上来的人，最懂怎么赢。",
+    "这座城市从不欠谁一个交代，除了她。",
+    "低谷不是终点，是翻盘的起点。"] },
+  { match: /喜剧|甜宠|青春|校园/, lines: [
+    "心动来得猝不及防，笑点也是。",
+    "越想躲开的人，越会在转角撞个满怀。",
+    "青春就是一边出糗，一边发光。"] },
+  { match: /家庭|伦理|乡村|生活/, lines: [
+    "一家人围坐的饭桌，藏着最难说出口的话。",
+    "日子再难，也要把热汤端上桌。",
+    "血缘把人绑在一起，理解才让人走下去。"] },
+];
+
+/** 按题材自动生成宣传语（logline），同片名结果稳定 */
+export function loglineFor(title: string, genre: string): string {
+  const hit = LOGLINES.find((l) => l.match.test(genre ?? ""));
+  const lines = hit?.lines ?? [
+    "一个选择，改写所有人的命运。",
+    "故事从这里开始，悬念到最后一集。",
+    "他们以为的结局，只是真正的开始。",
+  ];
+  return lines[hashText(stripTitle(title)) % lines.length];
+}
+
+/* ---------------- 主演提取 ---------------- */
+
+export function cleanLeadName(raw: string): string {
+  return raw.replace(/[（(].*?[）)]/g, "").replace(/^(女主|男主|主角)[:：]/, "").trim();
+}
+
+export interface Lead { name: string; role: string; profile: string }
+
+/** 从角色节点（优先）或大纲人物表提取领衔主演，最多 4 位 */
+export function extractLeads(nodes: CanvasNode[], max = 4): Lead[] {
+  const chars = nodes.filter((n) => n.type === "character");
+  if (chars.length) {
+    return chars.slice(0, max).map((n) => {
+      const m = n.title.match(/[（(]([^）)]+)[）)]/);
+      return {
+        name: cleanLeadName(n.title),
+        role: m?.[1] ?? String(n.data.role ?? "主演"),
+        profile: String(n.data.profile ?? ""),
+      };
+    });
+  }
+  const outline = nodes.find((n) => n.type === "outline");
+  const cards = (outline?.data.characterCards as Lead[] | undefined) ?? [];
+  if (cards.length) return cards.slice(0, max);
+  const names = (outline?.data.characters as string[] | undefined) ?? [];
+  return names.slice(0, max).map((name) => ({ name: cleanLeadName(name), role: "主演", profile: "" }));
+}
+
+/* ---------------- 十阶段纵深布局 ---------------- */
+
+export interface Stage { id: string; label: string; types: NodeType[] }
+export const STAGES: Stage[] = [
+  { id: "outline", label: "大纲", types: ["source", "outline", "text", "group"] },
+  { id: "character", label: "角色", types: ["character"] },
+  { id: "art", label: "美术", types: ["scene", "prop", "image"] },
+  { id: "script", label: "剧本", types: ["script"] },
+  { id: "staging", label: "站位", types: ["staging"] },
+  { id: "storyboard", label: "分镜", types: ["segment"] },
+  { id: "generate", label: "生成", types: ["video"] },
+  { id: "voice", label: "配音", types: ["voice"] },
+  { id: "editor", label: "剪辑", types: ["editor"] },
+  { id: "qc", label: "QC", types: ["qc"] },
+];
+
+export function stageIndexForType(type: NodeType): number {
+  const i = STAGES.findIndex((s) => s.types.includes(type));
+  return i < 0 ? 0 : i;
+}
+
+export const NODE_W = 236;
+export const STAGE_COL_W = 308;
+export const STAGE_X0 = 48;
+export const STAGE_Y0 = 96;
+
+export function nodeHeight(node: Pick<CanvasNode, "type">): number {
+  switch (node.type) {
+    case "character": return 268;
+    case "video": case "segment": return 238;
+    case "scene": case "image": return 222;
+    default: return 196;
+  }
+}
+
+/** 按阶段列重排：同列纵向堆叠避让，列间留白形成纵深（纯函数，不改入参） */
+export function layoutStageNodes(
+  nodes: Pick<CanvasNode, "id" | "type">[],
+): Record<string, { x: number; y: number }> {
+  const cursors = STAGES.map(() => STAGE_Y0);
+  const out: Record<string, { x: number; y: number }> = {};
+  for (const n of nodes) {
+    const col = stageIndexForType(n.type);
+    out[n.id] = { x: STAGE_X0 + col * STAGE_COL_W, y: cursors[col] };
+    cursors[col] += nodeHeight(n) + 40;
+  }
+  return out;
+}
+
+/** 防重叠：矩形相交的节点向下推开（保持 x 不变），返回新位置表 */
+export function resolveOverlaps(
+  nodes: Pick<CanvasNode, "id" | "type" | "position">[],
+): Record<string, { x: number; y: number }> {
+  const placed: { x: number; y: number; h: number }[] = [];
+  const out: Record<string, { x: number; y: number }> = {};
+  const sorted = [...nodes].sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y);
+  for (const n of sorted) {
+    const h = nodeHeight(n);
+    let { x, y } = n.position;
+    let moved = true;
+    let guard = 0;
+    while (moved && guard++ < 200) {
+      moved = false;
+      for (const p of placed) {
+        const overlapX = x < p.x + NODE_W && x + NODE_W > p.x;
+        const overlapY = y < p.y + p.h && y + h > p.y;
+        if (overlapX && overlapY) { y = p.y + p.h + 28; moved = true; }
+      }
+    }
+    placed.push({ x, y, h });
+    out[n.id] = { x, y };
+  }
+  return out;
+}
+
+export function hasOverlap(nodes: Pick<CanvasNode, "id" | "type" | "position">[]): boolean {
+  const resolved = resolveOverlaps(nodes);
+  return nodes.some((n) => resolved[n.id].y !== n.position.y);
+}
+
+/** 新节点落点：其阶段列底部第一个空位 */
+export function findFreeSlot(
+  nodes: Pick<CanvasNode, "id" | "type" | "position">[], type: NodeType,
+): { x: number; y: number } {
+  const col = stageIndexForType(type);
+  const x = STAGE_X0 + col * STAGE_COL_W;
+  const inCol = nodes.filter((n) => Math.abs(n.position.x - x) < NODE_W);
+  const y = inCol.length
+    ? Math.max(...inCol.map((n) => n.position.y + nodeHeight(n))) + 40
+    : STAGE_Y0;
+  return { x, y };
+}
+
+/* ---------------- 节点预览占位 ---------------- */
+
+const TYPE_GLYPH: Record<NodeType, string> = {
+  source: "卷", outline: "纲", character: "角", scene: "景", prop: "物", script: "剧",
+  staging: "位", segment: "镜", image: "图", video: "影", voice: "声", editor: "剪",
+  qc: "检", text: "文", group: "组",
+};
+
+export interface NodePreview { gradient: string; glyph: string; ratio: string; caption: string }
+
+export function previewForNode(
+  node: Pick<CanvasNode, "type" | "title" | "data">, genre: string, aspect = "9:16",
+): NodePreview {
+  const pal = coverForGenre(genre, node.title);
+  const frame = Array.isArray(node.data.shots)
+    ? String((node.data.shots as { frame?: string }[])[0]?.frame ?? "") : "";
+  const caption = frame
+    || String(node.data.profile ?? node.data.episodeSynopsis ?? node.data.blockingSentence ?? node.title);
+  return {
+    gradient: coverGradient(pal),
+    glyph: TYPE_GLYPH[node.type] ?? "幕",
+    ratio: ["video", "segment", "image", "scene"].includes(node.type) ? aspect : "4:3",
+    caption,
+  };
+}
+
+/* ---------------- 分集真实内容 ---------------- */
+
+export interface EpisodeContent {
+  index: number; title: string; synopsis: string; hook: string; suspense: string; intensity: number;
+}
+
+const ep = (index: number, title: string, synopsis: string, hook: string, suspense: string, intensity: number): EpisodeContent =>
+  ({ index, title, synopsis, hook, suspense, intensity });
+
+/** 《渡口》前 12 集手写梗概（年代情感，沈青禾×陆则明×船夫老周） */
+export const DUKOU_EPISODES: EpisodeContent[] = [
+  ep(1, "夜渡重逢", "沈青禾夜渡回乡，船上与失联三年的陆则明重逢，他手里攥着她当年没寄出的信。老周一句“要变天”把所有人的心事都掀了起来。", "船沉前夜的信", "信里到底写了谁的名字？", 72),
+  ep(2, "信封上的水渍", "青禾追问信的来历，陆则明只说“三年前从江里捞的”。她发现信封水渍形状与自家老宅漏雨的位置一模一样，怀疑信根本没离开过老宅。", "从江里捞起的信", "是谁把信从老宅拿走又送回江边？", 64),
+  ep(3, "老宅的账本", "青禾回老宅清点遗物，在灶台砖缝里摸出父亲的渡口账本，最后一页记着一笔没有名字的三百大洋。陆则明深夜登门，只为看一眼账本。", "灶台砖缝里的账本", "三百大洋买的是谁的命？", 78),
+  ep(4, "老周的哑谜", "老周喝醉后念叨“那晚船上不止三个人”，青禾追问，他却装糊涂撑船走了。江面雾起，一条没有灯的船悄悄跟在渡船后面。", "船上不止三个人", "第四个人是谁，今晚又为何跟船？", 82),
+  ep(5, "镇上的风声", "镇上传言沈家老宅要被收走抵债，青禾去当铺打听，掌柜却说欠条早被人赎了。赎欠条的人留下的印章，竟是陆家的旧印。", "被赎走的欠条", "陆则明为何暗中替沈家还债？", 76),
+  ep(6, "半张船票", "青禾在父亲旧棉袄里找到半张撕碎的船票，日期正是三年前船沉那晚。陆则明承认那晚他也在船上，却不肯说他救起的人是谁。", "撕碎的半张船票", "他救起的人为何从此消失？", 88),
+  ep(7, "雾里的灯", "大雾封江，渡口停航。青禾与陆则明被困船篷一夜，他终于说起三年前为何不辞而别——有人拿沈家的债，逼他离开青禾。", "被困船篷的一夜", "逼他走的人，如今又回来了吗？", 84),
+  ep(8, "债主登门", "债主赵四海带着新欠条上门，逼青禾三日内交出老宅。老周当众摔了酒碗，撂下一句“这债，我替沈家认一半”。", "老周摔碗认债", "老周与沈家的债到底什么关系？", 90),
+  ep(9, "江底的铁箱", "退潮后江滩露出沉船残骸，青禾与陆则明连夜打捞，捞起一只锈死的铁箱，箱盖上刻着父亲的名字。赵四海的人也在暗处盯着。", "刻着父亲名字的铁箱", "铁箱里装的是证据还是祸根？", 93),
+  ep(10, "开箱之夜", "铁箱打开，里面是当年的渡口承包契约与一封父亲的亲笔信：老宅地契早已过户给青禾，赵四海的欠条是伪造的。青禾决定当众对质。", "伪造的欠条", "对质那天，赵四海会狗急跳墙吗？", 95),
+  ep(11, "渡口对质", "全镇人围在渡口，青禾亮出契约与亲笔信，老周站出来作证三年前船沉真相。赵四海恼羞成怒，掀翻油灯，火势逼向船篷。", "油灯掀翻渡口", "火里的人，能不能都走出来？", 98),
+  ep(12, "天亮开船", "火被江水扑灭，赵四海被带走，老周的手烧伤却笑着说值。青禾把那封没寄出的信亲手递给陆则明：“这次，不用寄了。”渡船在晨光里离岸。", "亲手递出的信", "下一程，他们要去哪里？", 86),
+];
+
+/** 《长安夜行人》12 集手写梗概（悬疑，裴行之×沈砚×老刘） */
+export const CHANGAN_EPISODES: EpisodeContent[] = [
+  ep(1, "铜更牌", "更夫老刘在长安夜街敲到三更，巷口倒着个穿官靴的死人，手里攥着半块铜更牌。裴行之奉命夜查，牌子上的刻痕与他父亲当年的案子一模一样。", "死人手里的铜更牌", "半块牌子的另一半在谁手里？", 80),
+  ep(2, "夜街无灯", "案发巷子整夜无灯，巡夜的武侯却说灯是被人提前掐灭的。沈砚验尸发现死者指甲里有朱砂——他死前去过一家印坊。", "被掐灭的街灯", "印坊里印的是什么见不得光的东西？", 72),
+  ep(3, "印坊夜访", "裴行之夜访印坊，掌柜连夜烧了半筐纸灰。沈砚从灰里拼出“夜行”二字，老刘却说长安城里，夜里走动的人都有自己的规矩。", "纸灰里的“夜行”", "夜行人到底是个组织还是个传说？", 78),
+  ep(4, "老刘的规矩", "老刘带裴行之走了一遍夜街：哪条巷子三更后不能进、哪口井边不能停。走到城西废井边，老刘忽然闭嘴——井台上放着一盏刚熄的灯。", "废井边的熄灯", "刚才是谁站在井边？", 84),
+  ep(5, "沈砚的旧伤", "沈砚验出死者是被细线勒死的，手法与十年前一桩悬案相同。她手腕上的旧伤疤，正是那桩案子留下的。裴行之第一次听她说起过去。", "细线勒痕", "十年前的凶手，为何在今夜重现？", 86),
+  ep(6, "半块牌子", "黑市有人兜售另一半铜更牌，裴行之设局夜捕，抓到的却是个替人跑腿的哑巴少年。少年怀里揣着一张画：画的是裴行之父亲的脸。", "少年怀里的画像", "谁在收集裴家人的脸？", 90),
+  ep(7, "夜行人的名单", "印坊掌柜供出夜行人是一群替权贵夜里办事的人，名单刻在铜更牌背面。两半牌子拼合，第一个名字就是当朝侍郎。", "铜牌背面的名单", "名单上的人，会先下手为强吗？", 92),
+  ep(8, "侍郎夜宴", "侍郎设宴请裴行之“叙旧”，席间明着拉拢、暗着威胁。沈砚扮作乐伎混入后堂，在书房暗格里摸到一本夜账。", "书房暗格的夜账", "夜账里记的银子流向了哪里？", 88),
+  ep(9, "老刘失踪", "老刘敲完二更便没了踪影，只在巷口留下他的梆子。裴行之沿着夜街一盏灯一盏灯找过去，发现每盏灯下都刻着一个数字。", "灯下的数字", "数字连起来指向城里哪个地方？", 94),
+  ep(10, "井底密室", "数字指向城西废井，井下竟是夜行人的密室，老刘被绑在里面。墙上挂满铜更牌，每一块对应一个被“处理”掉的人。", "井底的铜牌墙", "裴行之父亲的名字为何也在墙上？", 96),
+  ep(11, "三更对质", "裴行之带着夜账与铜牌在三更时分闯入侍郎府，当着满堂宾客念出名单。沈砚以十年前的勒痕作证，凶手正是侍郎的贴身管家。", "三更闯府念名单", "侍郎会认账，还是会灭口？", 98),
+  ep(12, "天亮收更", "侍郎落网，夜行人名单公之于众。老刘敲完最后一遍更，把铜更牌挂回巷口：“夜里走路的人，心里得有盏灯。”裴行之与沈砚在晨光里走出夜街。", "挂回巷口的铜更牌", "长安的夜，从此太平了吗？", 84),
+];
+
+const GENRE_FLAVOR: { match: RegExp; place: string; token: string; rival: string; turn: string }[] = [
+  { match: /悬疑|推理|犯罪|惊悚|谍战/, place: "旧巷", token: "一枚刻着暗记的铜牌", rival: "藏在暗处的人", turn: "线索指向最不该怀疑的人" },
+  { match: /年代|情感|爱情|言情/, place: "渡口", token: "一封没寄出的信", rival: "当年逼他们分开的人", turn: "误会解开一半，心结又深一层" },
+  { match: /古装|武侠|仙侠|历史|宫廷/, place: "江湖驿站", token: "一枚失传的玉令", rival: "庙堂里下棋的人", turn: "盟友的真实身份被揭开" },
+  { match: /科幻|末世|未来|机甲/, place: "废弃信号站", token: "一段加密的求救信号", rival: "掌控资源的势力", turn: "信号的来源出乎所有人意料" },
+  { match: /都市|职场|商战|逆袭/, place: "写字楼天台", token: "一份被调包的合同", rival: "抢走她一切的对手", turn: "翻盘的底牌原来早就埋下" },
+  { match: /喜剧|甜宠|青春|校园/, place: "街角小店", token: "一张写错名字的点单", rival: "总爱拆台的损友", turn: "乌龙闹大，心动也藏不住了" },
+  { match: /家庭|伦理|乡村|生活/, place: "老宅院子", token: "一本记满人情的旧账", rival: "多年不来往的亲戚", turn: "旧账翻开，亲情重新称重" },
+];
+
+const PHASES: { until: number; title: string; beat: string; hook: string; suspense: string; intensity: number }[] = [
+  { until: 0.08, title: "开场", beat: "在{place}撞见改变命运的一幕，{token}落到主角手里，所有人都装作没看见。", hook: "改变命运的一幕", suspense: "{token}为什么偏偏落在主角手里？", intensity: 74 },
+  { until: 0.25, title: "起疑", beat: "主角顺着{token}追查，越查越发现{rival}早就在布局，身边人开始欲言又止。", hook: "身边人的欲言又止", suspense: "谁在替{rival}盯着主角？", intensity: 68 },
+  { until: 0.45, title: "升级", beat: "冲突摆上台面，主角被迫在{place}当众表态，{turn}，局势瞬间反转。", hook: "当众表态", suspense: "表态之后，谁会第一个倒戈？", intensity: 82 },
+  { until: 0.62, title: "低谷", beat: "主角失去最重要的依仗，{rival}步步紧逼。深夜独坐{place}，主角把{token}翻来覆去看，终于看懂了暗记。", hook: "看懂暗记", suspense: "暗记指向的真相，主角敢不敢说出口？", intensity: 78 },
+  { until: 0.82, title: "反击", beat: "主角设局反击，用{token}引{rival}现身，{turn}，盟友与对手的位置彻底对调。", hook: "设局引蛇出洞", suspense: "局中局里，谁才是最后的猎人？", intensity: 92 },
+  { until: 0.97, title: "决战前夜", beat: "决战前夜，主角与最重要的人在{place}说清了所有心结，把后事一一交代。{rival}也在暗处磨刀。", hook: "决战前夜的交代", suspense: "明天走进{place}的人，还能走出来吗？", intensity: 95 },
+  { until: 1.01, title: "收束", beat: "尘埃落定，{token}被郑重收起。主角站在{place}看着天亮，过去的账一笔笔算清，新的路在脚下展开。", hook: "天亮之后", suspense: "新的路上，又会遇见谁？", intensity: 84 },
+];
+
+const NAME_POOLS: { match: RegExp; leads: Lead[]; scene: string; prop: string }[] = [
+  { match: /悬疑|推理|犯罪|惊悚|谍战/, scene: "夜巷现场", prop: "关键证物",
+    leads: [
+      { name: "陆沉舟", role: "男主", profile: "32岁，刑警，眼神沉静，左手虎口有旧疤" },
+      { name: "苏晚晴", role: "女主", profile: "28岁，法医，冷静利落，随身带一支旧钢笔" },
+      { name: "老韩", role: "配角", profile: "58岁，片区民警，记性极好，街坊都信他" }] },
+  { match: /古装|武侠|仙侠|历史|宫廷/, scene: "江湖驿站", prop: "失传玉令",
+    leads: [
+      { name: "谢长安", role: "男主", profile: "27岁，青衫长剑，眉目疏朗，笑起来有梨涡" },
+      { name: "沈照雪", role: "女主", profile: "24岁，白衣束发，医术高明，腰间挂一枚铜铃" },
+      { name: "胡掌柜", role: "配角", profile: "50岁，驿站掌柜，消息灵通，算盘打得震天响" }] },
+  { match: /科幻|末世|未来|机甲/, scene: "废弃信号站", prop: "加密信号盘",
+    leads: [
+      { name: "林澈", role: "男主", profile: "30岁，工程师，短发胡茬，左臂是机械义肢" },
+      { name: "顾星遥", role: "女主", profile: "26岁，领航员，眼神明亮，颈侧有星图纹身" },
+      { name: "老乔", role: "配角", profile: "61岁，守站人，沉默寡言，养了一只机械猫" }] },
+  { match: /都市|职场|商战|逆袭/, scene: "写字楼天台", prop: "被调包的合同",
+    leads: [
+      { name: "江晚棠", role: "女主", profile: "29岁，干练短发，西装笔挺，笑意不达眼底" },
+      { name: "傅时聿", role: "男主", profile: "33岁，金丝眼镜，话少精准，袖扣永远扣齐" },
+      { name: "阿 May", role: "配角", profile: "35岁，助理，八面玲珑，消息比邮件快" }] },
+  { match: /喜剧|甜宠|青春|校园/, scene: "街角小店", prop: "写错名字的点单",
+    leads: [
+      { name: "唐小满", role: "女主", profile: "23岁，丸子头，笑起来眼睛弯弯，围裙口袋塞满糖" },
+      { name: "周既白", role: "男主", profile: "25岁，白衬衫，毒舌但心软，耳尖容易红" },
+      { name: "大刘", role: "配角", profile: "40岁，店长，嗓门大心肠软，爱撮合人" }] },
+];
+
+const DEFAULT_LEADS: Lead[] = [
+  { name: "沈青禾", role: "女主", profile: "26岁，眉心小痣，目光沉静，衣着素净利落" },
+  { name: "陆则明", role: "男主", profile: "30岁，身形挺拔，左手有旧伤疤，话少而稳" },
+  { name: "老周", role: "配角", profile: "60岁，饱经风霜，笑起来皱纹舒展，记性极好" },
+];
+
+export function leadsForGenre(genre: string): { leads: Lead[]; scene: string; prop: string } {
+  const hit = NAME_POOLS.find((p) => p.match.test(genre ?? ""));
+  if (hit) return { leads: hit.leads, scene: hit.scene, prop: hit.prop };
+  return { leads: DEFAULT_LEADS, scene: "故事主场景", prop: "关键道具" };
+}
+
+function fill(tpl: string, f: { place: string; token: string; rival: string; turn: string }): string {
+  return tpl.replaceAll("{place}", f.place).replaceAll("{token}", f.token)
+    .replaceAll("{rival}", f.rival).replaceAll("{turn}", f.turn);
+}
+
+/**
+ * 分集内容生成器：按全剧弧线分段生成具体标题/梗概/钩子/悬念/爽点强度。
+ * 传入手写 contents 时优先用手写，超出部分用生成器续写（不出现占位文案）。
+ */
+export function generateEpisodeContents(input: {
+  title: string; genre: string; episodes: number; leads?: Lead[];
+  handwritten?: EpisodeContent[]; novelText?: string;
+}): EpisodeContent[] {
+  const total = Math.max(1, Math.floor(input.episodes) || 1);
+  const flavor = GENRE_FLAVOR.find((g) => g.match.test(input.genre ?? ""))
+    ?? { place: "故事发生地", token: "一件关键信物", rival: "暗处的对手", turn: "局势陡然反转" };
+  const leads = input.leads ?? leadsForGenre(input.genre).leads;
+  const hero = leads[0]?.name ?? "主角";
+  const second = leads[1]?.name ?? "搭档";
+  const excerpt = (input.novelText ?? "").replace(/\s+/g, "").slice(0, 42);
+  const out: EpisodeContent[] = [];
+  for (let i = 1; i <= total; i++) {
+    const hand = input.handwritten?.find((c) => c.index === i);
+    if (hand) { out.push(hand); continue; }
+    const phase = PHASES.find((p) => i / total <= p.until) ?? PHASES[PHASES.length - 1];
+    const variant = hashText(`${input.title}-${i}`) % 3;
+    const synopsis = fill(phase.beat, flavor)
+      .replaceAll("主角", hero)
+      + (variant === 0 ? `${second}在关键时刻站到了${hero}这边。`
+        : variant === 1 ? `${second}的一句提醒，让${hero}改了主意。`
+        : `这一集的最后一幕，${hero}与${second}隔着${flavor.place}对视，谁都没先开口。`)
+      + (i === 1 && excerpt ? `开篇取材于原文：“${excerpt}…”` : "");
+    out.push(ep(
+      i,
+      `第${i}集 · ${phase.title}${variant === 1 ? "（上）" : variant === 2 ? "（下）" : ""}`,
+      synopsis,
+      fill(phase.hook, flavor),
+      fill(phase.suspense, flavor),
+      Math.min(99, phase.intensity + (hashText(`${input.title}#${i}`) % 7) - 3),
+    ));
+  }
+  return out;
+}
+
+/* ---------------- 五件套与项目骨架 ---------------- */
+
+export interface SkeletonInput {
+  title: string; genre: string; episodes: number; episodeSeconds: number;
+  aspect: string; budget: number; novelText?: string; style?: string;
+  leads?: Lead[]; sceneName?: string; propName?: string;
+  handwritten?: EpisodeContent[]; adaptation?: string; demoCase?: string;
+  scriptBeats?: { kind: string; text: string; speaker?: string }[];
+  sceneAnchors?: string[]; id?: string; segFrames?: string[];
+  /** 第 2 集起的初始状态（种子演示集为 empty=梗概已备未开工，新建项目为 skeleton） */
+  restEpisodeStatus?: Episode["status"];
+}
+
+export function buildOutlineData(input: SkeletonInput, contents: EpisodeContent[], leads: Lead[], sceneName: string, propName: string) {
+  const name = stripTitle(input.title);
+  return {
+    adaptation: input.adaptation
+      ?? `《${name}》按${input.genre || "短剧"}节奏改编：保留原著主线与标志性场景，每集 ${input.episodeSeconds} 秒冷开场兑现钩子、结尾留悬念；支线人物合并到 ${leads.map((l) => l.name).join("、")} 三人身上，爽点间隔不超过 3 集。`,
+    characters: leads.map((l) => l.name),
+    characterCards: leads.map((l, i) => ({
+      ...l,
+      arc: i === 0 ? "从被动卷入到主动设局，最后一集亲手收束全剧悬念"
+        : i === 1 ? "从旁观试探到并肩作战，情感线与主线在中段交汇"
+        : "掌握关键旧事，中段揭晓身份，为终局提供决定性证词",
+    })),
+    hooks: contents.slice(0, 12).map((c) => `第${c.index}集：${c.hook}`),
+    hookCurve: contents.map((c) => ({ episode: c.index, intensity: c.intensity, label: c.hook })),
+    episodeSynopsis: contents[0]?.synopsis ?? "",
+    episodeContents: contents,
+    assetList: [
+      `角色 ${leads.length}：${leads.map((l) => l.name).join("、")}`,
+      `场景 1：${sceneName}`,
+      `道具 1：${propName}`,
+    ],
+    assetCards: [
+      ...leads.map((l) => ({ kind: "角色", name: l.name, detail: l.profile })),
+      { kind: "场景", name: sceneName, detail: "空景锚点图 + 一致性物件清单已登记" },
+      { kind: "道具", name: propName, detail: "白底图 + 变体状态已登记" },
+    ],
+    hook: contents[0]?.hook ?? "",
+    suspense: contents[0]?.suspense ?? "",
+    logline: loglineFor(input.title, input.genre),
+    ...(input.demoCase ? { demoCase: input.demoCase } : {}),
+  };
+}
+
+const LANE_BY_TYPE: Record<NodeType, LaneId> = {
+  source: "adapt", outline: "adapt", character: "assets", scene: "assets", prop: "assets",
+  script: "script", staging: "staging", segment: "storyboard", image: "storyboard",
+  video: "film", voice: "film", editor: "film", qc: "film", text: "adapt", group: "adapt",
+};
+
+export const DEFAULT_PROVIDERS: ProviderConfig[] = [
+  { id: "mock", name: "Mock 生成器（无 Key 演示）", channel: "local", group: "demo", apiKey: "", purposes: ["text", "image", "video", "voice"], script: "builtin:mock", enabled: true },
+  { id: "seedance", name: "Seedance（火山方舟 BYOK）", channel: "volcengine-ark", group: "video", apiKey: "", purposes: ["video"], script: "builtin:seedance", enabled: false },
+  { id: "minimax-h3", name: "MiniMax H3（BYOK）", channel: "minimax", group: "video", apiKey: "", purposes: ["video"], script: "builtin:minimax-h3", enabled: false },
+  { id: "tts", name: "TTS 配音（BYOK）", channel: "custom", group: "voice", apiKey: "", purposes: ["voice"], script: "builtin:tts", enabled: false },
+];
+
+/**
+ * 新建项目骨架（Mock 初稿，明说）：五件套 + 角色/场景/道具 + 剧本节拍 + 站位 +
+ * 3 段分镜与对应 3 个视频节点 + 配音/剪辑/QC，集列表带真实梗概。
+ * 结构与质量门/报价口径对齐：报价按分镜段+配音计，视频节点随分镜段生成同步完成。
+ */
+export function buildSkeletonProject(input: SkeletonInput): Project {
+  const genre = input.genre || "都市情感";
+  const fallback = leadsForGenre(genre);
+  const leads = input.leads ?? fallback.leads;
+  const sceneName = input.sceneName ?? fallback.scene;
+  const propName = input.propName ?? fallback.prop;
+  const contents = generateEpisodeContents({
+    title: input.title, genre, episodes: input.episodes, leads,
+    handwritten: input.handwritten, novelText: input.novelText,
+  });
+  const novelText = input.novelText?.trim()
+    || `（Mock 初稿：尚未粘贴小说原文，已按《${stripTitle(input.title)}》题材生成五件套与分集梗概，粘贴原文后可重新导入覆盖。）`;
+  const chapters = (novelText.match(/第[0-9一二三四五六七八九十百千]+章/g) ?? []).length;
+
+  let seq = 0;
+  const mk = (type: NodeType, title: string, data: Record<string, unknown> = {},
+    status: CanvasNode["status"] = "completed"): CanvasNode => ({
+    id: `${type}-${++seq}`, type, title, lane: LANE_BY_TYPE[type],
+    position: { x: 0, y: 0 }, status, data,
+    takes: [], activeTakeIndex: -1, lastCost: 0, gateResults: [], revision: 1,
+  });
+  const edge = (source: string, target: string, role: CanvasEdge["role"],
+    payload?: Record<string, unknown>): CanvasEdge =>
+    ({ id: `e-${source}-${target}-${role}`, source, target, role, payload });
+
+  const source = mk("source", `小说《${stripTitle(input.title)}》原文`,
+    { chapters, chars: novelText.length });
+  const outline = mk("outline", "大纲五件套 · 全剧企划",
+    buildOutlineData(input, contents, leads, sceneName, propName));
+  const charNodes = leads.map((l, i) => mk("character", `${l.name}（${l.role}）`, {
+    profile: l.profile, role: l.role, anchorVersion: 1,
+    anchor: "正面全身锚点图 v1（Mock 占位）",
+    views: ["正面全身", "90°侧面", "背面全身"],
+    voicePrompt: i === 0 ? "lead voice, calm and clear" : "supporting voice, natural",
+    consistencyLock: true,
+  }));
+  const scene = mk("scene", sceneName, {
+    anchors: input.sceneAnchors ?? ["标志性门头", "地面纹理", "固定光源", "背景轮廓"],
+    lightingVariants: ["日景", "夜景"], emptyShot: "空景图 v1（无人，Mock 占位）",
+  });
+  const prop = mk("prop", propName, {
+    variants: ["完好", "特写"], scalePhrase: "palm-sized object", whiteBg: "白底图 v1（无手，Mock 占位）",
+  });
+  const beats = input.scriptBeats ?? [
+    { kind: "action", text: `${leads[0].name}走进${sceneName}，目光落在${propName}上` },
+    { kind: "dialogue", speaker: leads[0].name, text: "这件事，今晚必须有个结果。" },
+    { kind: "dialogue", speaker: leads[2]?.name ?? leads[1].name, text: "你可想清楚了，这一步迈出去就回不了头。" },
+    { kind: "action", text: `${leads[1].name}从暗处走出，两人对视，空气凝住` },
+    { kind: "dialogue", speaker: leads[1].name, text: "我等这一天，等了很久了。" },
+    { kind: "vo", speaker: leads[0].name, text: contents[0]?.suspense ?? "而真正的答案，还藏在后面。" },
+  ];
+  const script = mk("script", "第1集剧本 · 场1", {
+    beats, hookBeat: 0, suspenseBeat: beats.length - 1, targetSeconds: input.episodeSeconds,
+  });
+  const staging = mk("staging", "场1 开场站位", {
+    recognized: [sceneName, propName, "固定光源", "出入口"],
+    placements: leads.map((l, i) => ({
+      who: l.name, where: i === 0 ? "画面左侧偏前" : i === 1 ? "画面右侧后进场" : "背景纵深处",
+      pose: i === 2 ? "坐姿" : "站立",
+    })),
+    blockingSentence: `${leads[0].name}立于画面左侧偏前，${leads[1].name}开场不在画面内、后从右侧走出，${leads[2]?.name ?? "配角"}在背景纵深处。`,
+  });
+  const segFrames = input.segFrames ?? [
+    `${leads[0].name}走进${sceneName}，${propName}在光里一闪`,
+    `${leads[2]?.name ?? leads[1].name}开口提醒，${leads[1].name}从暗处走出`,
+    `两人对视，${propName}特写收尾悬念`,
+  ];
+  const segments = [12, 15, 13].map((dur, i) => mk("segment", `分镜段 ${i + 1}（${dur}s）`, {
+    duration: dur, sceneIndex: 0, beatRange: [i * 2, i * 2 + 1],
+    shots: (dur === 15 ? [5, 5, 5] : dur === 13 ? [4, 4, 5] : [4, 4, 4]).map((d, j) => ({
+      duration: d, frame: j === 0 ? segFrames[i] : `${segFrames[i]}（切${j + 1}）`,
+      composition: {
+        shotSize: j === 0 ? "中景" : "近景", angle: "平视",
+        movement: j === 0 ? "缓推" : "固定", lighting: "主光源暖金",
+        subject: leads[0].name, background: sceneName,
+      },
+    })),
+    soundscape: "环境声铺底，关键物件轻响", music: "低弦乐铺底",
+  }, "idle"));
+  const videos = segments.map((s, i) => mk("video", `视频 ${i + 1} · 对应分镜段 ${i + 1}`, {
+    duration: s.data.duration, segmentId: s.id, aspect: input.aspect,
+    prompt: segFrames[i], mock: true,
+  }, "idle"));
+  const voice = mk("voice", "配音 · 第1集台词", {
+    lines: beats.filter((b) => b.kind !== "action")
+      .map((b) => ({ speaker: b.speaker ?? leads[0].name, text: b.text })),
+  }, "idle");
+  const editor = mk("editor", "剪辑 · 多轨时间线", {
+    tracks: ["视频轨", "配音轨", "BGM轨", "音效轨", "字幕轨"],
+    aspect: input.aspect, resolution: "720p",
+  }, "idle");
+  const qc = mk("qc", "成片 QC 与导出", {
+    checks: ["一致性抽帧比对", "站位核对", "台词逐字/字幕对齐", "时长/分辨率/音量/黑帧"],
+  }, "idle");
+
+  const nodes = [source, outline, ...charNodes, scene, prop, script, staging,
+    ...segments, ...videos, voice, editor, qc];
+  const positions = layoutStageNodes(nodes);
+  for (const n of nodes) n.position = positions[n.id];
+
+  const edges: CanvasEdge[] = [
+    edge(source.id, outline.id, "structure"),
+    ...charNodes.map((c) => edge(outline.id, c.id, "structure")),
+    edge(outline.id, scene.id, "structure"), edge(outline.id, prop.id, "structure"),
+    edge(outline.id, script.id, "structure"),
+    edge(script.id, staging.id, "structure"), edge(scene.id, staging.id, "scene-ref"),
+    ...segments.flatMap((s, i) => [
+      edge(script.id, s.id, "beat-claim", { sceneIndex: 0, beatStart: i * 2, beatEnd: i * 2 + 1 }),
+      edge(charNodes[0].id, s.id, "character-ref", { view: "全身", anchorVersion: 1 }),
+      edge(scene.id, s.id, "scene-ref", { lighting: "夜景" }),
+      edge(s.id, videos[i].id, "upstream"),
+      edge(videos[i].id, editor.id, "upstream"),
+    ]),
+    edge(charNodes[1].id, segments[1].id, "character-ref", { view: "全身", anchorVersion: 1 }),
+    edge(charNodes[1].id, segments[2].id, "character-ref", { view: "大头照", anchorVersion: 1 }),
+    edge(prop.id, segments[2].id, "prop-ref", { variant: "完好" }),
+    edge(staging.id, segments[0].id, "blocking"),
+    edge(script.id, voice.id, "structure"),
+    ...charNodes.slice(0, 2).map((c) => edge(c.id, voice.id, "voice")),
+    edge(voice.id, editor.id, "upstream"),
+    edge(editor.id, qc.id, "upstream"),
+  ];
+
+  const sharedIds = [outline.id, ...charNodes.map((c) => c.id), scene.id, prop.id];
+  const episodes: Episode[] = contents.map((c) => ({
+    id: `ep${c.index}`, index: c.index, title: c.title,
+    status: c.index === 1 ? "in-progress" : (input.restEpisodeStatus ?? "skeleton"),
+    synopsis: c.synopsis, hook: c.hook, suspense: c.suspense,
+    nodeIds: c.index === 1 ? nodes.map((n) => n.id) : sharedIds,
+  }));
+
+  return {
+    id: input.id ?? uid("project"),
+    title: `《${stripTitle(input.title)}》`,
+    meta: {
+      genre, episodes: input.episodes, episodeSeconds: input.episodeSeconds,
+      aspect: input.aspect, style: input.style ?? "写实电影感", budget: input.budget,
+    },
+    novel: { text: novelText, chapters },
+    episodes, nodes, edges,
+    confirmGates: [
+      { id: "skeleton", label: "骨架拍板", approved: false },
+      { id: "anchor", label: "锚点确认", approved: false },
+      { id: "quote", label: "报价批准", approved: false },
+      { id: "final-review", label: "成片复核", approved: false },
+    ],
+    quotes: [], ledger: [],
+    providers: structuredClone(DEFAULT_PROVIDERS),
+    revision: 1,
+  };
+}
+
+/* ---------------- 演示案例《长安夜行人》 ---------------- */
+
+export const CHANGAN_NOVEL_EXCERPT =
+  "第一章 铜更牌\n三更的梆子敲过第二遍，长安夜街的灯一盏盏熄下去。老刘提着灯笼拐进西市后巷，脚下一绊——一个人直挺挺躺在青石板上，官靴还沾着新泥，手里死死攥着半块铜更牌。老刘的梆子停在半空。他敲了四十年更，知道夜里走动的人都有规矩，也知道这半块牌子，不该出现在死人手里。\n裴行之赶到时，沈砚已经蹲在尸体边。她抬头说：“勒死的，细线。裴大人，这手法，十年前我见过。”";
+
+export function changanDemoProject(): Project {
+  return buildSkeletonProject({
+    title: "长安夜行人", genre: "古装悬疑", episodes: 12, episodeSeconds: 90,
+    aspect: "9:16", budget: 80, novelText: CHANGAN_NOVEL_EXCERPT,
+    style: "唐风夜色写实", demoCase: "changan-night-walker",
+    leads: [
+      { name: "裴行之", role: "男主", profile: "29岁，大理寺评事，玄色圆领袍，眉目冷峻，腰悬铜鱼袋" },
+      { name: "沈砚", role: "女主", profile: "26岁，女仵作，青布束袖，手腕有旧伤疤，验尸时话极少" },
+      { name: "老刘", role: "配角", profile: "63岁，更夫，敲了四十年更，长安夜街每条巷子都记在心里" },
+    ],
+    sceneName: "长安夜街", propName: "铜更牌",
+    sceneAnchors: ["西市牌楼", "青石板巷", "更楼灯火", "坊墙转角"],
+    handwritten: CHANGAN_EPISODES,
+    adaptation: "《长安夜行人》按古装悬疑改编：12 集一案到底，铜更牌贯穿全剧；每集三更开场、悬念收尾，裴行之查案线与沈砚旧伤线双线并行，老刘的夜街规矩是破局钥匙。演示案例全程 Mock 生成，不产生真实费用。",
+    scriptBeats: [
+      { kind: "action", text: "三更梆子响，老刘提灯拐进西市后巷，脚下绊到一具尸体" },
+      { kind: "dialogue", speaker: "老刘", text: "这牌子……不该在死人手里。" },
+      { kind: "dialogue", speaker: "裴行之", text: "封巷。今夜进出夜街的人，一个都不能少。" },
+      { kind: "action", text: "沈砚蹲下验尸，指尖停在死者颈侧的细痕上" },
+      { kind: "dialogue", speaker: "沈砚", text: "细线勒死的。这手法，十年前我见过。" },
+      { kind: "vo", speaker: "裴行之", text: "半块铜更牌，另一半在谁手里？" },
+    ],
+  });
+}
+
+/* ---------------- 进度与费用 ---------------- */
+
+export function spentOf(p: Pick<Project, "ledger">): number {
+  return +p.ledger.filter((l) => l.kind === "charge")
+    .reduce((s, l) => s + l.amount, 0).toFixed(2);
+}
+
+export function projectProgress(p: Project): {
+  totalEpisodes: number; doneEpisodes: number; percent: number; spent: number; budget: number;
+} {
+  const total = p.meta.episodes || p.episodes?.length || 1;
+  const done = (p.episodes ?? []).filter((e) => e.status === "completed").length;
+  const nodeDone = p.nodes.filter((n) => n.status === "completed").length;
+  const nodePct = p.nodes.length ? nodeDone / p.nodes.length : 0;
+  const percent = Math.round(Math.min(100, Math.max(done / total, nodePct * 0.6 + (done / total) * 0.4) * 100));
+  return { totalEpisodes: total, doneEpisodes: done, percent, spent: spentOf(p), budget: p.meta.budget };
+}
+
+/* ---------------- 演示引导 8 步 ---------------- */
+
+export interface GuideStep { id: string; title: string; desc: string; action: string }
+export const GUIDE_STEPS: GuideStep[] = [
+  { id: "create", title: "立项", desc: "演示项目《长安夜行人》已创建：12 集、小说节选、五件套与主角裴行之/沈砚/老刘、长安夜街、铜更牌都已就位。先看分集页的推广横幅与每集梗概。", action: "看分集页" },
+  { id: "skeleton", title: "拍板骨架", desc: "打开大纲五件套企划案：改编说明、人物表、爽点节奏曲线、分集梗概、资产清单。确认无误后勾上「骨架拍板」确认门。", action: "看五件套并拍板" },
+  { id: "anchor", title: "定锚点", desc: "进画布看角色列：裴行之/沈砚/老刘的完整三视图与锚点版本。锚点定版后勾上「锚点确认」，下游生成都引用它保一致性。", action: "看角色锚点并确认" },
+  { id: "gates", title: "剧本分镜质量门", desc: "跑一遍质量门：五件套齐全、节拍认领全覆盖、段时长与切时长硬门、资产缺图清单。全部通过才允许报价。", action: "跑质量门" },
+  { id: "quote", title: "报价批准", desc: "出报价单：3 段视频 + 配音逐项列明单价与小计，对照预算。批准前不花一分钱；演示走 Mock，金额只记账不真实扣费。", action: "出报价单" },
+  { id: "generate", title: "生成", desc: "批准报价后 Mock 生成：分镜段逐段生成 take，对应视频节点同步完成，费用逐笔入账。重复批准同一报价不会二次扣费。", action: "批准并 Mock 生成" },
+  { id: "qc", title: "剪辑 QC", desc: "素材齐后跑剪辑与 QC 节点：多轨时间线合成、一致性抽帧、字幕对齐、黑帧检查（Mock 合成）。", action: "跑剪辑与 QC" },
+  { id: "export", title: "成片导出", desc: "导出项目包 JSON 与字幕 SRT，勾上「成片复核」确认门，第 1 集标记完成。至此一条完整流水线走通。", action: "导出并完成" },
+];

@@ -53,6 +53,22 @@ export interface GateResult {
   nodeId?: string;
 }
 
+export interface NodeVersion {
+  id: string;
+  at: string;
+  scope: string;
+  before: unknown;
+  after: unknown;
+  instruction?: string;
+  mode?: "direct" | "instructed";
+  providerId?: string;
+  model?: string;
+  cost: number;
+  source: "regenerate" | "rollback";
+  candidateId?: string;
+  rolledBackFrom?: string;
+}
+
 export interface CanvasNode {
   id: string;
   type: NodeType;
@@ -69,6 +85,7 @@ export interface CanvasNode {
   activeTakeIndex: number;
   lastCost: number;
   gateResults: GateResult[];
+  versions?: NodeVersion[];
   revision: number;
 }
 
@@ -142,6 +159,9 @@ export interface Episode {
   title: string;
   status: EpisodeStatus;
   synopsis?: string;
+  /** 本集钩子（冷开场兑现点）与结尾悬念，展示层追加字段 */
+  hook?: string;
+  suspense?: string;
   /** 本集关联的画布节点（第 1 集默认关联项目现有全部节点） */
   nodeIds: string[];
 }

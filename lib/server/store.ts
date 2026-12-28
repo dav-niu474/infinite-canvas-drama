@@ -120,6 +120,7 @@ export function normalizeNode(raw: any, fallbackIndex = 0): CanvasNode {
     activeTakeIndex: typeof raw?.activeTakeIndex === "number" ? raw.activeTakeIndex : -1,
     lastCost: Number(raw?.lastCost ?? 0),
     gateResults: Array.isArray(raw?.gateResults) ? raw.gateResults : [],
+    versions: Array.isArray(raw?.versions) ? raw.versions : [],
     revision: Number(raw?.revision ?? 1),
   };
 }

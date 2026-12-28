@@ -73,6 +73,30 @@ export async function executeQuote(p: Project, quote: Quote, providerId = "mock"
       }],
     };
   }
+  // 分镜段生成产出同步到对应视频节点（报价只按分镜段计价，不重复扣费）
+  cur = {
+    ...cur,
+    nodes: cur.nodes.map((n) => {
+      if (n.type !== "video") return n;
+      const segEdge = cur.edges.find((e) => e.target === n.id && e.role === "upstream");
+      const seg = cur.nodes.find((x) => x.id === (segEdge?.source ?? n.data.segmentId));
+      const segTake = seg && seg.activeTakeIndex >= 0 ? seg.takes[seg.activeTakeIndex] : undefined;
+      if (!seg || seg.status !== "completed" || !segTake) return n;
+      if (n.takes.some((t) => t.params?.syncedFrom === seg.id && t.output === segTake.output)) {
+        return { ...n, status: "completed" as const, staleReason: undefined };
+      }
+      return {
+        ...n, status: "completed" as const, staleReason: undefined,
+        takes: [...n.takes, {
+          id: uid("take"), createdAt: new Date().toISOString(), model: segTake.model,
+          providerId: segTake.providerId, prompt: segTake.prompt,
+          params: { syncedFrom: seg.id }, inputFingerprint: segTake.inputFingerprint,
+          output: segTake.output, cost: 0,
+        }],
+        activeTakeIndex: n.takes.length, revision: n.revision + 1,
+      };
+    }),
+  };
   // 剪辑/QC 在素材齐后标记完成（Mock 合成）
   cur = {
     ...cur,

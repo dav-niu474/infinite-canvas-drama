@@ -62,6 +62,12 @@ export async function handle(fn: () => Promise<NextResponse> | NextResponse): Pr
     if (typeof anyErr?.code === "string" && typeof anyErr?.status === "number") {
       return err(anyErr.code, String(anyErr.message ?? anyErr.code), anyErr.status);
     }
+    // ProviderError 无 HTTP status 时按分类映射（缺 Key/鉴权/审核/参数=400，限流=429，上游=502）
+    if (typeof anyErr?.code === "string" && anyErr.code !== "internal") {
+      const status = anyErr.code === "rate_limit" ? 429
+        : ["provider_5xx", "timeout", "network", "unknown"].includes(anyErr.code) ? 502 : 400;
+      return err(anyErr.code, String(anyErr.message ?? anyErr.code), status);
+    }
     console.error("[api] unhandled error", e);
     return err("internal", e instanceof Error ? e.message : "服务器内部错误", 500);
   }
