@@ -9,6 +9,9 @@ import { mockAdapter } from "./mock";
 import { anthropicAdapter, geminiTextAdapter, openAITextAdapter } from "./text";
 import type { ProviderAdapter } from "./types";
 import { minimaxH3Adapter, seedanceAdapter } from "./video";
+import {
+  elevenLabsAdapter, klingAdapter, pixverseAdapter, runwayAdapter, viduAdapter, wanAdapter,
+} from "./generic";
 import { minimaxTtsAdapter, openAITtsAdapter } from "./voice";
 
 export const ADAPTERS: Record<string, ProviderAdapter> = {
@@ -21,6 +24,12 @@ export const ADAPTERS: Record<string, ProviderAdapter> = {
   "minimax-h3": minimaxH3Adapter,
   "minimax-tts": minimaxTtsAdapter,
   "openai-tts": openAITtsAdapter,
+  kling: klingAdapter,
+  vidu: viduAdapter,
+  wan: wanAdapter,
+  pixverse: pixverseAdapter,
+  runway: runwayAdapter,
+  elevenlabs: elevenLabsAdapter,
   mock: mockAdapter,
 };
 
@@ -63,3 +72,7 @@ export {
   buildSeedanceSubmitRequest,
 } from "./video";
 export { buildMiniMaxTtsRequest, buildOpenAITtsRequest, hexToBase64 } from "./voice";
+export {
+  ASYNC_VIDEO_SPECS, buildAsyncVideoPollRequest, buildAsyncVideoSubmitRequest,
+  buildElevenLabsRequest,
+} from "./generic";

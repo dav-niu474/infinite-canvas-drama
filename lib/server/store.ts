@@ -1,16 +1,22 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import { demoProject } from "../demo";
+import { resolveStorage, __resetStorageForTests } from "./storage";
+export { dataDir, dbFilePath } from "./storage";
+import { withDefaultSourceTags } from "../source-tags";
 import type {
   CanvasNode, Episode, LaneId, NodeType, Project, ProviderConfig,
 } from "../types";
 import { uid } from "../types";
 import type { Task } from "./tasks";
+import {
+  DEFAULT_ENGINE_CONFIG, defaultRouting,
+  type EngineConfig, type ProviderInstance, type RoutingConfig, type UsageEvent,
+} from "./provider-types";
 
 /**
- * 数据层：JSON 文件持久化（env ICD_DATA_DIR 或 ./data/db.json）。
- * - 原子写：tmp 文件 + rename；内存缓存 + 串行写队列，updateDb 内抛错回滚。
- * - providerSecrets 只存服务端文件，任何响应都经 sanitize 脱敏（apiKey="" + hasKey）。
+ * 数据层：整个 Db 单 JSON 文档持久化，后端见 storage.ts（ICD_STORAGE=file|memory|kv|d1）。
+ * - 默认 file：ICD_DATA_DIR/db.json 原子写；Workers 上用 kv/d1，memory 仅降级演示。
+ * - 内存缓存 + 串行写队列，updateDb 内抛错回滚。
+ * - providerSecrets 只存服务端存储，任何响应都经 sanitize 脱敏（apiKey="" + hasKey）。
  * - 空库时种子载入 demo 项目；加载时把 running 任务标 failed(interrupted, retryable)。
  */
 
@@ -30,6 +36,12 @@ export interface Db {
   projects: Project[];
   tasks: Task[];
   providerSecrets: Record<string, ProviderSecret>;
+  /** 配置中心：供应商实例（多渠道/分组/Key）、用途路由、用量事件、提示词模板覆盖、引擎配置 */
+  providerInstances: ProviderInstance[];
+  routing: RoutingConfig;
+  usageEvents: UsageEvent[];
+  promptTemplates: Record<string, string>;
+  engineConfig: EngineConfig;
 }
 
 export type SanitizedProvider = ProviderConfig & {
@@ -38,14 +50,6 @@ export type SanitizedProvider = ProviderConfig & {
   model?: string;
 };
 export type SanitizedProject = Omit<Project, "providers"> & { providers: SanitizedProvider[] };
-
-export function dataDir(): string {
-  const env = process.env.ICD_DATA_DIR;
-  return env ? path.resolve(env) : path.join(process.cwd(), "data");
-}
-export function dbFilePath(): string {
-  return path.join(dataDir(), "db.json");
-}
 
 function codedError(code: string, message: string, status: number): Error {
   return Object.assign(new Error(message), { code, status });
@@ -172,7 +176,8 @@ export function normalizeProject(raw: any): Project {
     revision: Number(raw.revision ?? 1),
   };
   ensureEpisodes(project);
-  return project;
+  // 来源标注：骨架/Mock 初稿补默认标注（stated 附原文片段，推断/默认如实标）
+  return withDefaultSourceTags(project);
 }
 
 /** 新建空白项目骨架（无节点，episodes 按 meta 生成） */
@@ -246,15 +251,13 @@ let loading: Promise<Db> | null = null;
 let writeQueue: Promise<unknown> = Promise.resolve();
 
 async function writeAtomic(db: Db): Promise<void> {
-  await fs.mkdir(dataDir(), { recursive: true });
-  const tmp = `${dbFilePath()}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
-  await fs.writeFile(tmp, JSON.stringify(db, null, 2), "utf8");
-  await fs.rename(tmp, dbFilePath());
+  const storage = await resolveStorage();
+  await storage.write(JSON.stringify(db, null, 2));
 }
 
 function seedDb(): Db {
   const demo = normalizeProject(demoProject());
-  return { projects: [demo], tasks: [], providerSecrets: {} };
+  return { projects: [demo], tasks: [], providerSecrets: {}, providerInstances: [], routing: defaultRouting(), usageEvents: [], promptTemplates: {}, engineConfig: { ...DEFAULT_ENGINE_CONFIG } };
 }
 
 /** 加载时修复：running 任务标 interrupted 可重试；项目补 episodes；遗留明文 Key 迁入 providerSecrets */
@@ -291,15 +294,24 @@ export async function loadDb(): Promise<Db> {
     let db: Db;
     let seeded = false;
     try {
-      const raw = await fs.readFile(dbFilePath(), "utf8");
+      const storage = await resolveStorage();
+      const raw = await storage.read();
+      if (raw === null) throw Object.assign(new Error("empty store"), { code: "ENOENT" });
       const parsed = JSON.parse(raw);
       db = {
         projects: Array.isArray(parsed.projects) ? parsed.projects : [],
         tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
         providerSecrets: parsed.providerSecrets && typeof parsed.providerSecrets === "object"
           ? parsed.providerSecrets : {},
+        providerInstances: Array.isArray(parsed.providerInstances) ? parsed.providerInstances : [],
+        routing: parsed.routing && typeof parsed.routing === "object"
+          ? { ...defaultRouting(), ...parsed.routing } : defaultRouting(),
+        usageEvents: Array.isArray(parsed.usageEvents) ? parsed.usageEvents : [],
+        promptTemplates: parsed.promptTemplates && typeof parsed.promptTemplates === "object"
+          ? parsed.promptTemplates : {},
+        engineConfig: { ...DEFAULT_ENGINE_CONFIG, ...(parsed.engineConfig ?? {}) },
       };
-      if (db.projects.length === 0) { db = { ...seedDb(), tasks: db.tasks, providerSecrets: db.providerSecrets }; seeded = true; }
+      if (db.projects.length === 0) { db = { ...seedDb(), tasks: db.tasks, providerSecrets: db.providerSecrets, providerInstances: db.providerInstances, routing: db.routing, usageEvents: db.usageEvents, promptTemplates: db.promptTemplates, engineConfig: db.engineConfig }; seeded = true; }
     } catch (e: any) {
       if (e?.code !== "ENOENT" && !(e instanceof SyntaxError)) throw e;
       db = seedDb();
@@ -351,6 +363,7 @@ export async function flushStore(): Promise<void> {
 /** 仅测试用：清内存缓存，下次访问按当前 ICD_DATA_DIR 重新加载（模拟服务重启） */
 export async function __resetStoreForTests(): Promise<void> {
   await flushStore();
+  __resetStorageForTests();
   cache = null;
   loading = null;
   writeQueue = Promise.resolve();

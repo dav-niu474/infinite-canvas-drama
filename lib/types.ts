@@ -47,10 +47,19 @@ export interface Take {
 
 export interface GateResult {
   gateId: string;
+  /** 门禁编号 O01/C01/A01/S01/T01/B01（60 道门） */
+  no?: string;
+  /** 门禁名称 */
+  name?: string;
   stage: string;
   passed: boolean;
   message: string;
   nodeId?: string;
+  /** 失败定位字段路径，如 beats.text / placements.plan */
+  field?: string;
+  /** 修复建议（失败时） */
+  fix?: string;
+  severity?: "error" | "warn";
 }
 
 export interface NodeVersion {

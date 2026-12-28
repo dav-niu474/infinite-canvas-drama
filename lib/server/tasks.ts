@@ -3,10 +3,18 @@ import { PRICES } from "../providers";
 import type { CanvasNode, Project, Quote } from "../types";
 import { fingerprint, uid } from "../types";
 import { getAdapter } from "./adapters/index";
+import type { GenerateOutput } from "./adapters/types";
+import type { Purpose } from "./catalog";
 import { isProviderError, missingKeyError } from "./errors";
 import {
+  allInstances, assertInstanceReady, fallbackAllowed, resolveRoute,
+} from "./provider-center";
+import type { ProviderInstance, UsageEvent } from "./provider-types";
+import { estimateCost, reconcileCost } from "./pricing";
+import { executionQueue } from "./queue";
+import {
   getProjectRaw, getProviderSecret, getTask, insertTaskIfAbsent,
-  listTasks, updateDb, updateTask,
+  listTasks, readDb, updateDb, updateTask,
 } from "./store";
 
 /**
@@ -37,10 +45,16 @@ export interface Task {
   /** 报价行小计 / 单节点估算，适配器无可靠价目时按此入账 */
   costEstimate?: number;
   cancelRequested?: boolean;
+  /** 执行引擎阶段（outline/script/video…）与用途路由标记 */
+  stage?: string;
+  routePurpose?: Purpose;
+  instanceId?: string;
+  fallbackAttempts?: { instanceId: string; errorCode: string; message: string }[];
+  usage?: Record<string, unknown>;
   /** 内部：当前执行令牌，取消后迟到的完成回调凭此丢弃 */
   runId?: string;
   error?: { code: string; message: string; retryable: boolean };
-  result?: { output: string; cost: number; model: string; prompt: string };
+  result?: { output: string; cost: number; model: string; prompt: string; instanceId?: string; costSource?: string };
   createdAt: string;
   updatedAt: string;
 }
@@ -101,6 +115,9 @@ export function buildNodePrompt(
  * 不建任务、不扣费、不静默降档 Mock。mock 无需 Key。
  */
 export async function assertProviderReady(providerId: string): Promise<void> {
+  const db = await readDb();
+  const inst = allInstances(db).find((i) => i.id === providerId);
+  if (inst) { assertInstanceReady(inst); return; }
   try {
     getAdapter(providerId);
   } catch (e) {
@@ -130,6 +147,8 @@ export interface CreateTaskInput {
   model?: string;
   costEstimate?: number;
   idempotencyKey?: string;
+  stage?: string;
+  routePurpose?: Purpose;
 }
 
 /** 幂等创建：同 idempotencyKey 返回已有任务（created=false），不重复执行/扣费 */
@@ -161,6 +180,7 @@ export async function createTask(input: CreateTaskInput): Promise<{ task: Task; 
     idempotencyKey: input.idempotencyKey || uid("idem"),
     prompt, params: input.params, references,
     model: input.model, costEstimate,
+    stage: input.stage, routePurpose: input.routePurpose,
     createdAt: now, updatedAt: now,
   };
   return insertTaskIfAbsent(task);
@@ -173,6 +193,116 @@ function classifyError(e: unknown): { code: string; message: string; retryable: 
     return { code: anyErr.code, message: String(anyErr.message ?? anyErr.code), retryable: !!anyErr.retryable };
   }
   return { code: "unknown", message: e instanceof Error ? e.message : String(e), retryable: false };
+}
+
+
+/** 数量口径：video=秒 image=张 voice=字 text=预估token */
+export function quantityFor(task: Task): number {
+  if (task.kind === "video") return Number(task.params?.duration ?? 0) || 5;
+  if (task.kind === "image") return Number(task.params?.count ?? 1);
+  if (task.kind === "voice") return (task.prompt ?? "").length;
+  return Math.ceil((task.prompt ?? "").length / 1.5);
+}
+
+export interface RoutedResult {
+  output: GenerateOutput;
+  instance: ProviderInstance;
+  costEstimate: number;
+  costActual: number;
+  costSource: "provider" | "estimated";
+  usageEvents: UsageEvent[];
+  fallbackAttempts: { instanceId: string; errorCode: string; message: string }[];
+}
+
+/**
+ * 按用途路由执行：主实例失败且策略允许时切备用（审核/鉴权/缺Key永不切），
+ * 每次尝试都记 usage 事件（失败也记，备用切换带 fallbackFrom 标注，不静默降档）。
+ * 无 routePurpose 时 providerId 即实例/适配器 id，单链执行。
+ */
+export async function executeRouted(task: Task): Promise<RoutedResult> {
+  const db = await readDb();
+  executionQueue.setGlobalConcurrency(db.engineConfig.globalConcurrency);
+  let chain: ProviderInstance[];
+  let policy: "never" | "on_retryable" | "on_any_except_moderation_auth" = "never";
+  let routeModel: string | undefined;
+  if (task.routePurpose) {
+    const resolved = resolveRoute(db, task.routePurpose);
+    chain = resolved.chain;
+    policy = resolved.route.fallbackPolicy;
+    routeModel = resolved.route.model;
+  } else {
+    const inst = allInstances(db).find((i) => i.id === task.providerId);
+    if (inst) chain = [inst];
+    else {
+      const secret = db.providerSecrets[task.providerId];
+      chain = [{
+        id: task.providerId, templateId: task.providerId, adapterId: task.providerId,
+        name: task.providerId, channel: "", group: "default",
+        apiKey: secret?.apiKey ?? "", baseUrl: secret?.baseUrl, model: secret?.model,
+        purposes: [task.kind], script: `builtin:${task.providerId}`,
+        enabled: secret?.enabled ?? true, concurrency: 2, ratePerMinute: 0,
+        createdAt: "", updatedAt: "",
+      }];
+    }
+  }
+  const usageEvents: UsageEvent[] = [];
+  const fallbackAttempts: RoutedResult["fallbackAttempts"] = [];
+  let lastError: unknown;
+  for (let idx = 0; idx < chain.length; idx++) {
+    const inst = chain[idx];
+    const model = task.model ?? routeModel ?? inst.model ?? getAdapter(inst.adapterId).defaultModel;
+    const estimate = task.costEstimate !== undefined && idx === 0
+      ? task.costEstimate
+      : estimateCost(inst, model, { purpose: task.kind, quantity: quantityFor(task) });
+    try {
+      assertInstanceReady(inst);
+      const output = await executionQueue.run(
+        { instanceId: inst.id, concurrency: inst.concurrency, ratePerMinute: inst.ratePerMinute },
+        () => getAdapter(inst.adapterId).generate(
+          {
+            kind: task.kind, prompt: task.prompt ?? "", model,
+            params: task.params, references: task.references,
+            idempotencyKey: idx === 0 ? task.idempotencyKey : `${task.idempotencyKey}:fb${idx}`,
+          },
+          {
+            apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: inst.model,
+            timeoutMs: inst.timeoutMs ?? db.engineConfig.defaultTimeoutMs,
+            maxRetries: inst.maxRetries ?? db.engineConfig.defaultMaxRetries,
+          },
+        ),
+      );
+      const { costActual, costSource } = reconcileCost(estimate, output.costEstimate);
+      usageEvents.push({
+        id: uid("usage"), at: new Date().toISOString(), projectId: task.projectId,
+        nodeId: task.nodeId, taskId: task.id, stage: task.stage, purpose: task.kind,
+        instanceId: inst.id, templateId: inst.templateId, adapterId: inst.adapterId,
+        model: output.model, status: "succeeded",
+        costEstimate: estimate, costActual, costSource,
+        inputTokens: output.usage?.inputTokens, outputTokens: output.usage?.outputTokens,
+        characters: output.usage?.characters, quantity: quantityFor(task),
+        ...(idx > 0 ? { fallbackFrom: chain[0].id, fallbackReason: fallbackAttempts[0]?.message } : {}),
+      });
+      return { output, instance: inst, costEstimate: estimate, costActual, costSource, usageEvents, fallbackAttempts };
+    } catch (e) {
+      lastError = e;
+      const err = classifyError(e);
+      usageEvents.push({
+        id: uid("usage"), at: new Date().toISOString(), projectId: task.projectId,
+        nodeId: task.nodeId, taskId: task.id, stage: task.stage, purpose: task.kind,
+        instanceId: inst.id, templateId: inst.templateId, adapterId: inst.adapterId,
+        model, status: "failed", costEstimate: estimate, costActual: 0,
+        costSource: "estimated", quantity: quantityFor(task), errorCode: err.code,
+      });
+      fallbackAttempts.push({ instanceId: inst.id, errorCode: err.code, message: err.message });
+      const hasNext = idx < chain.length - 1;
+      if (!hasNext || !fallbackAllowed(policy, err.code, err.retryable)) {
+        const wrapped = e instanceof Error ? e : new Error(err.message);
+        Object.assign(wrapped, { usageEvents, fallbackAttempts });
+        throw wrapped;
+      }
+    }
+  }
+  throw lastError;
 }
 
 /** 执行单个任务（仅 queued 可领取；已在跑/已完成直接返回现状，防并发重复执行） */
@@ -195,30 +325,21 @@ export async function runTask(taskId: string): Promise<Task> {
   if (!claimed) return (await getTask(taskId))!;
 
   try {
-    const secret = await getProviderSecret(claimed.providerId);
-    const adapter = getAdapter(claimed.providerId);
-    const output = await adapter.generate(
-      {
-        kind: claimed.kind,
-        prompt: claimed.prompt ?? "",
-        model: claimed.model,
-        params: claimed.params,
-        references: claimed.references,
-        idempotencyKey: claimed.idempotencyKey,
-      },
-      { apiKey: secret?.apiKey ?? "", baseUrl: secret?.baseUrl, model: secret?.model },
-    );
-    // 适配器给了可靠价目用其价目；为 0/缺省（如 Mock）按报价估算入账，与报价单对齐
-    const cost = output.costEstimate && output.costEstimate > 0
-      ? +output.costEstimate.toFixed(2)
-      : +(claimed.costEstimate ?? output.costEstimate ?? 0).toFixed(2);
+    const routed = await executeRouted(claimed);
+    const output = routed.output;
+    // 实际成本：适配器回执价目优先，无回执按预估对账（costSource 标注）
+    const cost = +routed.costActual.toFixed(2);
     return await updateDb((db) => {
       const task = db.tasks.find((t) => t.id === taskId)!;
       if (task.status === "cancelled" || task.cancelRequested || task.runId !== runId) {
         return structuredClone(task); // 已取消：丢弃迟到结果，不写 take/账
       }
       task.status = "succeeded";
-      task.result = { output: output.output, cost, model: output.model, prompt: claimed.prompt ?? "" };
+      task.instanceId = routed.instance.id;
+      task.fallbackAttempts = routed.fallbackAttempts;
+      task.usage = (output.usage ?? {}) as Record<string, unknown>;
+      db.usageEvents.push(...routed.usageEvents);
+      task.result = { output: output.output, cost, model: output.model, prompt: claimed.prompt ?? "", instanceId: routed.instance.id, costSource: routed.costSource };
       task.error = undefined;
       task.updatedAt = new Date().toISOString();
       const project = db.projects.find((p) => p.id === task.projectId);
@@ -271,7 +392,7 @@ export async function runTask(taskId: string): Promise<Task> {
           project.ledger.push({
             id: uid("ledger"), at: new Date().toISOString(), nodeId: task.nodeId,
             kind: "charge", amount: cost,
-            note: `${node?.title ?? task.nodeId} · ${output.model}`,
+            note: `${node?.title ?? task.nodeId} · ${output.model}${routed.fallbackAttempts.length ? `（备用切换自 ${routed.fallbackAttempts[0].instanceId}）` : ""}`,
             idempotencyKey: task.idempotencyKey,
           });
         }
@@ -289,11 +410,14 @@ export async function runTask(taskId: string): Promise<Task> {
     });
   } catch (e) {
     const error = classifyError(e);
+    const extra = e as { usageEvents?: UsageEvent[]; fallbackAttempts?: Task["fallbackAttempts"] };
     return updateDb((db) => {
       const task = db.tasks.find((t) => t.id === taskId)!;
       if (task.status === "cancelled" || task.cancelRequested || task.runId !== runId) {
         return structuredClone(task);
       }
+      if (extra.usageEvents?.length) db.usageEvents.push(...extra.usageEvents);
+      if (extra.fallbackAttempts?.length) task.fallbackAttempts = extra.fallbackAttempts;
       task.status = "failed";
       task.error = error;
       task.updatedAt = new Date().toISOString();
@@ -380,16 +504,19 @@ export async function createGenerationTask(
     model?: string; params?: Record<string, unknown>; idempotencyKey?: string; wait?: boolean;
   },
 ): Promise<{ task: Task; created: boolean }> {
-  const providerId = input.providerId || "mock";
   const project = await getProjectRaw(projectId);
   if (!project) throw codedError("not_found", "项目不存在", 404);
   const node = project.nodes.find((n) => n.id === input.nodeId);
   if (!node) throw codedError("not_found", "节点不存在", 404);
+  const kind = input.kind ?? kindForNode(node);
+  // 未指定 providerId → 走用途路由（默认主实例 mock，配了真实供应商即真实执行）
+  const providerId = input.providerId || (await readDb()).routing[kind].primaryInstanceId || "mock";
   await assertProviderReady(providerId);
   const { task, created } = await createTask({
-    projectId, nodeId: node.id, kind: input.kind ?? kindForNode(node), providerId,
+    projectId, nodeId: node.id, kind, providerId,
     prompt: input.prompt, model: input.model, params: input.params,
     idempotencyKey: input.idempotencyKey,
+    routePurpose: input.providerId ? undefined : kind,
   });
   if (task.status === "queued") {
     const running = kickOff([task.id], input.wait);
@@ -408,7 +535,7 @@ export async function approveQuote(
   quoteId: string,
   opts: { providerId?: string; wait?: boolean } = {},
 ): Promise<{ quote: Quote; tasks: Task[]; alreadyExecuted: boolean }> {
-  const providerId = opts.providerId || "mock";
+  const providerId = opts.providerId; // 未指定 → 每行按用途路由
   const project = await getProjectRaw(projectId);
   if (!project) throw codedError("not_found", "项目不存在", 404);
   const quote = project.quotes.find((q) => q.id === quoteId);
@@ -418,15 +545,22 @@ export async function approveQuote(
   if (quote.status === "executed" && existing.length) {
     return { quote, tasks: existing, alreadyExecuted: true };
   }
-  if (quote.lines.length) await assertProviderReady(providerId);
+  if (quote.lines.length && providerId) await assertProviderReady(providerId);
+  if (quote.lines.length && !providerId) {
+    const db = await readDb();
+    for (const kind of new Set(quote.lines.map((l) => l.kind))) resolveRoute(db, kind);
+  }
 
   const batchId = `batch-${quote.id}`;
   const tasks: Task[] = [];
   for (const line of quote.lines) {
     const { task } = await createTask({
       projectId, nodeId: line.nodeId, quoteId: quote.id, batchId,
-      kind: line.kind, providerId, costEstimate: line.subtotal,
+      kind: line.kind,
+      providerId: providerId ?? (await readDb()).routing[line.kind].primaryInstanceId ?? "mock",
+      costEstimate: line.subtotal,
       idempotencyKey: `${quote.idempotencyKey}:${line.nodeId}`,
+      routePurpose: providerId ? undefined : line.kind,
     });
     tasks.push(task);
   }

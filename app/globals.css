@@ -301,3 +301,103 @@ pre.prompt {
   .canvas-layout { grid-template-columns: 240px 1fr 300px; }
   .hero .big-title { font-size: 38px; letter-spacing: 6px; }
 }
+
+/* ---------- 企划案独立页（Series Bible） ---------- */
+.pitch-page { flex: 1; min-height: 0; overflow-y: auto; scroll-behavior: smooth; }
+.pitch-nav {
+  position: sticky; top: 0; z-index: 20; display: flex; gap: 4px; align-items: center; flex-wrap: wrap;
+  padding: 10px 26px; background: rgba(20,22,27,.94); border-bottom: 1px solid var(--line-soft);
+  backdrop-filter: blur(8px);
+}
+.pitch-nav button { border: none; background: transparent; color: var(--muted); letter-spacing: 1px; padding: 7px 12px; border-radius: 20px; }
+.pitch-nav button.active { color: var(--gold); background: var(--gold-soft); }
+.pitch-nav button.primary { background: linear-gradient(135deg, #c9a24e, #a8894a); color: #1a1608; }
+.pitch-cover { position: relative; padding: 64px 46px 44px; overflow: hidden; }
+.pitch-cover::before {
+  content: ""; position: absolute; inset: 0;
+  background: radial-gradient(90% 120% at 85% 0%, rgba(216,178,94,.22), transparent 55%),
+    linear-gradient(0deg, rgba(0,0,0,.55), transparent 62%);
+}
+.pitch-cover > * { position: relative; z-index: 1; }
+.pitch-title {
+  margin-top: 20px; font-size: 72px; font-weight: 800; letter-spacing: 14px; line-height: 1.15;
+  font-family: "Songti SC", "STSong", "SimSun", serif; text-shadow: 0 8px 36px rgba(0,0,0,.65);
+}
+.pitch-logline { margin-top: 16px; font-size: 18px; letter-spacing: 2px; color: rgba(243,234,216,.92); }
+.pitch-inner { max-width: 1120px; margin: 0 auto; padding: 44px 36px 90px; }
+.pitch-sell-lead {
+  font-size: 26px; line-height: 1.7; letter-spacing: 2px; text-align: center;
+  font-family: "Songti SC", "STSong", "SimSun", serif; color: #f0e7d3; margin: 6px 0 30px;
+}
+.pitch-sell-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+.pitch-sell-card { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 22px; }
+.pitch-sell-card h4 { margin: 0 0 8px; color: var(--gold); letter-spacing: 3px; font-size: 15px; }
+.pitch-sell-card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.9; }
+.pitch-chapter { margin-top: 72px; scroll-margin-top: 70px; }
+.pitch-chapter-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; flex-wrap: wrap;
+  border-bottom: 1px solid var(--line-soft); padding-bottom: 16px; margin-bottom: 24px; }
+.pitch-no { font-size: 12px; letter-spacing: 4px; color: var(--gold-dim); }
+.pitch-chapter-head h3 { margin: 6px 0 6px; font-size: 32px; letter-spacing: 6px;
+  font-family: "Songti SC", "STSong", "SimSun", serif; }
+.pitch-decides { margin: 0; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+.pitch-chapter-actions { display: flex; gap: 8px; }
+.pitch-quote {
+  margin: 0; padding: 8px 0 8px 24px; border-left: 3px solid var(--gold);
+  font-size: 17px; line-height: 2.1; color: #e6ddc9; white-space: pre-wrap;
+  font-family: "Songti SC", "STSong", "SimSun", serif;
+}
+.pitch-two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-top: 22px; }
+.pitch-mini { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 20px; }
+.pitch-mini h5 { margin: 0 0 8px; color: var(--gold); letter-spacing: 3px; font-size: 13px; }
+.pitch-mini p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.9; }
+.pitch-char .three-view .cell { aspect-ratio: 3/3.4; }
+.pitch-rel { display: flex; gap: 26px; align-items: center; flex-wrap: wrap;
+  background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 22px; }
+.pitch-rel-hero { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 110px; }
+.pitch-rel-lines { flex: 1; display: flex; flex-direction: column; gap: 14px; min-width: 280px; }
+.pitch-rel-row { display: flex; align-items: center; gap: 10px; }
+.pitch-rel-line { flex: 1; height: 1px; background: linear-gradient(90deg, transparent, var(--gold-dim), transparent); min-width: 24px; }
+.pitch-share { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.pitch-risk { border: 1px solid var(--line-soft); border-left: 3px solid var(--gold-dim);
+  border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; background: var(--panel); font-size: 13px; }
+.pitch-risk.warn { border-left-color: var(--warn); }
+.pitch-risk p { margin: 6px 0 0; color: var(--muted); line-height: 1.85; }
+.pitch-regen { margin-top: 26px; border-top: 1px dashed var(--line); padding-top: 18px; }
+.pitch-regen-row { display: flex; gap: 8px; margin-bottom: 10px; }
+.pitch-regen-row input { flex: 1; }
+.pitch-regen-row button { flex: none; }
+.pitch-note { font-size: 12px; color: var(--muted); padding: 6px 12px; margin-bottom: 6px;
+  border-left: 2px solid var(--gold-dim); background: var(--gold-soft); border-radius: 0 8px 8px 0; }
+.pitch-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 14px 0; }
+.pitch-compare .btn-row { grid-column: 1 / -1; }
+.pitch-compare-col { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 16px; }
+.pitch-compare-col.new { border-color: var(--gold-dim); }
+.pitch-compare-col h5 { margin: 0 0 10px; letter-spacing: 2px; color: var(--muted); font-size: 12px; }
+.pitch-compare-col.new h5 { color: var(--gold); }
+.pitch-compare-col pre { margin: 0; white-space: pre-wrap; font-size: 13px; line-height: 1.85; color: #ddd6c6;
+  font-family: inherit; max-height: 320px; overflow-y: auto; }
+.pitch-lock { background: linear-gradient(180deg, rgba(216,178,94,.06), transparent);
+  border: 1px solid var(--line-soft); border-radius: 20px; padding: 34px 36px; }
+.pitch-checklist { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.pitch-check { display: flex; align-items: center; gap: 10px; background: var(--panel);
+  border: 1px solid var(--line-soft); border-radius: 12px; padding: 14px 16px; font-size: 14px; cursor: pointer; }
+.pitch-check input { width: auto; accent-color: var(--gold); }
+.pitch-check span:last-child { margin-left: auto; font-size: 12px; }
+.pitch-check.static { cursor: default; }
+.pitch-lock-btn { font-size: 16px; padding: 13px 34px; letter-spacing: 3px; border-radius: 12px; }
+
+/* ---------- 分集纯生产视图 ---------- */
+.production-strip {
+  display: flex; gap: 22px; align-items: center; flex-wrap: wrap;
+  margin: 20px 26px 0; padding: 14px 20px; font-size: 13px; color: var(--muted);
+  background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius);
+}
+.production-strip > span:first-child { color: var(--gold); letter-spacing: 3px; font-weight: 600; }
+
+@media (max-width: 760px) {
+  .pitch-title { font-size: 42px; letter-spacing: 7px; }
+  .pitch-cover { padding: 40px 24px 32px; }
+  .pitch-inner { padding: 32px 18px 70px; }
+  .pitch-compare { grid-template-columns: 1fr; }
+  .pitch-lock { padding: 24px 18px; }
+}

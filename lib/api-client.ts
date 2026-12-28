@@ -67,6 +67,14 @@ export interface Task {
   updatedAt: string;
 }
 
+export interface StagingResponse {
+  nodeId: string;
+  staging: import("./staging").StagingData;
+  staleNodeIds?: string[];
+  model?: string;
+  note?: string;
+}
+
 export interface GatesResponse {
   results: GateResult[];
   passed: number;
@@ -135,6 +143,51 @@ export interface SaveProvidersResult {
 }
 
 export type EpisodeWithNodes = Episode & { nodes: CanvasNode[] };
+
+
+/* ---------------- 供应商配置中心 / 执行引擎 ---------------- */
+export type Purpose = "text" | "image" | "video" | "voice";
+export interface ProviderTemplate {
+  id: string; name: string; adapterId: string; channel: string; purposes: Purpose[];
+  defaultBaseUrl: string;
+  models: { id: string; label?: string; purposes: Purpose[]; unitPrice?: number; unit?: string; note?: string }[];
+  keyUrl: string; keyHint: string; script: string; testMode: "models" | "generate" | "skip"; note?: string;
+}
+export interface ProviderInstance {
+  id: string; templateId: string; adapterId: string; name: string; channel: string; group: string;
+  hasKey: boolean; baseUrl?: string; model?: string; purposes: Purpose[]; script: string;
+  enabled: boolean; unitPriceOverride?: number; concurrency: number; ratePerMinute: number;
+  timeoutMs?: number; maxRetries?: number; createdAt: string; updatedAt: string;
+  lastTest?: { at: string; ok: boolean; message: string; latencyMs?: number };
+}
+export interface InstanceInput {
+  id?: string; templateId: string; name?: string; channel?: string; group?: string;
+  apiKey?: string; clearKey?: boolean; baseUrl?: string; model?: string; purposes?: Purpose[];
+  script?: string; enabled?: boolean; unitPriceOverride?: number | null;
+  concurrency?: number; ratePerMinute?: number; timeoutMs?: number; maxRetries?: number;
+}
+export interface PurposeRoute {
+  purpose: Purpose; primaryInstanceId: string | null; model?: string;
+  fallbackInstanceIds: string[]; fallbackPolicy: "never" | "on_retryable" | "on_any_except_moderation_auth";
+}
+export type RoutingConfig = Record<Purpose, PurposeRoute>;
+export interface TestResult { instanceId: string; ok: boolean; mode: string; message: string; latencyMs: number; models?: string[] }
+export interface UsageBucket { key: string; calls: number; succeeded: number; failed: number; costEstimate: number; costActual: number; inputTokens: number; outputTokens: number; characters: number }
+export interface UsageReport {
+  total: UsageBucket; byInstance: UsageBucket[]; byModel: UsageBucket[];
+  byProject: UsageBucket[]; byPurpose: UsageBucket[];
+  recent: Record<string, unknown>[];
+}
+export interface PromptTemplateInfo { stage: string; label: string; template: string; customized: boolean }
+export interface StageResult {
+  stage: string; label: string; status: "succeeded" | "failed" | "planned"; message: string;
+  nodeIds: string[]; taskIds: string[]; costEstimate: number; costActual: number;
+  instanceId?: string; model?: string; detail?: unknown;
+}
+export interface EngineInfo {
+  config: { globalConcurrency: number; defaultTimeoutMs: number; defaultMaxRetries: number };
+  queue: { globalConcurrency: number; running: number; waiting: number; perInstance: Record<string, unknown> };
+}
 
 /* ---------------- 请求入参类型 ---------------- */
 
@@ -261,6 +314,9 @@ export interface ApiClient {
   listAssets(projectId: string): Promise<AssetNode[]>;
   /** 质量门：POST 跑一遍并把结果写回各节点 gateResults */
   runGates(projectId: string): Promise<GatesResponse>;
+  getStaging(projectId: string): Promise<StagingResponse>;
+  saveStaging(projectId: string, input: { placements: import("./staging").Placement[]; extras?: { count: number; where: string } }): Promise<StagingResponse>;
+  recognizeStaging(projectId: string, input?: { imageUrl?: string; providerId?: string; model?: string }): Promise<StagingResponse>;
   listConfirmGates(projectId: string): Promise<ConfirmGate[]>;
   setConfirmGate(projectId: string, gateId: ConfirmGate["id"], approved: boolean): Promise<ConfirmGate[]>;
   listQuotes(projectId: string): Promise<Quote[]>;
@@ -285,6 +341,22 @@ export interface ApiClient {
   saveProviders(inputs: ProviderInput[]): Promise<SaveProvidersResult>;
   getProvider(id: string): Promise<SanitizedProvider>;
   deleteProvider(id: string): Promise<DeleteResult>;
+  listProviderTemplates(): Promise<ProviderTemplate[]>;
+  listProviderInstances(): Promise<ProviderInstance[]>;
+  createProviderInstance(input: InstanceInput): Promise<ProviderInstance>;
+  updateProviderInstance(id: string, input: Partial<InstanceInput>): Promise<ProviderInstance>;
+  deleteProviderInstance(id: string): Promise<DeleteResult>;
+  testProviderInstance(id: string, input?: { skipGenerate?: boolean }): Promise<TestResult>;
+  listInstanceModels(id: string): Promise<{ instanceId: string; models: string[]; templateModels: ProviderTemplate["models"] }>;
+  getRouting(): Promise<RoutingConfig>;
+  setRouting(input: Partial<Record<Purpose, Partial<PurposeRoute>>>): Promise<RoutingConfig>;
+  getUsage(filter?: { projectId?: string; instanceId?: string }): Promise<UsageReport>;
+  listPromptTemplates(): Promise<PromptTemplateInfo[]>;
+  setPromptTemplate(stage: string, template: string | null): Promise<PromptTemplateInfo[]>;
+  getEngine(): Promise<EngineInfo>;
+  setEngine(input: Partial<EngineInfo["config"]>): Promise<EngineInfo>;
+  executeStage(projectId: string, stage: string, input?: { episodeIndex?: number; wait?: boolean }): Promise<StageResult>;
+  executePipeline(projectId: string, input?: { episodeIndex?: number; stages?: string[] }): Promise<StageResult[]>;
   /** 项目包 JSON 文本（脱敏，可再 importProject） */
   exportProject(projectId: string): Promise<string>;
   /** SRT 字幕文本 */
@@ -385,6 +457,9 @@ export function createApiClient(baseUrl = "", fetchFn: FetchFn = (...a) => fetch
 
     listAssets: (pid) => request("GET", `/api/projects/${enc(pid)}/assets`),
     runGates: (pid) => request("POST", `/api/projects/${enc(pid)}/gates`, {}),
+    getStaging: (pid) => request("GET", `/api/projects/${enc(pid)}/staging`),
+    saveStaging: (pid, input) => request("PUT", `/api/projects/${enc(pid)}/staging`, input),
+    recognizeStaging: (pid, input = {}) => request("POST", `/api/projects/${enc(pid)}/staging/recognize`, input),
     listConfirmGates: (pid) => request("GET", `/api/projects/${enc(pid)}/confirm-gates`),
     setConfirmGate: (pid, gateId, approved) =>
       request("POST", `/api/projects/${enc(pid)}/confirm-gates`, { gateId, approved }),
@@ -424,6 +499,28 @@ export function createApiClient(baseUrl = "", fetchFn: FetchFn = (...a) => fetch
     saveProviders: (inputs) => request("PUT", "/api/providers", { providers: inputs }),
     getProvider: (id) => request("GET", `/api/providers/${enc(id)}`),
     deleteProvider: (id) => request("DELETE", `/api/providers/${enc(id)}`),
+    listProviderTemplates: () => request("GET", "/api/provider-templates"),
+    listProviderInstances: () => request("GET", "/api/provider-instances"),
+    createProviderInstance: (input) => request("POST", "/api/provider-instances", input),
+    updateProviderInstance: (id, input) => request("PUT", `/api/provider-instances/${enc(id)}`, input),
+    deleteProviderInstance: (id) => request("DELETE", `/api/provider-instances/${enc(id)}`),
+    testProviderInstance: (id, input = {}) => request("POST", `/api/provider-instances/${enc(id)}/test`, input),
+    listInstanceModels: (id) => request("GET", `/api/provider-instances/${enc(id)}/models`),
+    getRouting: () => request("GET", "/api/routing"),
+    setRouting: (input) => request("PUT", "/api/routing", input),
+    getUsage: (filter = {}) => {
+      const q = new URLSearchParams();
+      if (filter.projectId) q.set("projectId", filter.projectId);
+      if (filter.instanceId) q.set("instanceId", filter.instanceId);
+      const qs = q.toString();
+      return request("GET", `/api/usage${qs ? `?${qs}` : ""}`);
+    },
+    listPromptTemplates: () => request("GET", "/api/prompt-templates"),
+    setPromptTemplate: (stage, template) => request("PUT", "/api/prompt-templates", { stage, template }),
+    getEngine: () => request("GET", "/api/engine/queue"),
+    setEngine: (input) => request("PUT", "/api/engine/queue", input),
+    executeStage: (pid, stage, input = {}) => request("POST", `/api/projects/${enc(pid)}/execute`, { stage, ...input }),
+    executePipeline: (pid, input = {}) => request("POST", `/api/projects/${enc(pid)}/execute`, { pipeline: true, ...input }),
 
     exportProject: (pid) => requestText(`/api/projects/${enc(pid)}/export`),
     exportSrt: (pid) => requestText(`/api/projects/${enc(pid)}/export/srt`),

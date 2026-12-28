@@ -1,5 +1,6 @@
 import type { Project } from "./types";
 import { buildSkeletonProject, DUKOU_EPISODES } from "./showcase";
+import { withDefaultSourceTags } from "./source-tags";
 
 /**
  * 内置演示集：《渡口》60 集企划（前 12 集手写梗概，其余按弧线生成具体梗概），
@@ -7,7 +8,7 @@ import { buildSkeletonProject, DUKOU_EPISODES } from "./showcase";
  * 骨架由 lib/showcase.buildSkeletonProject 生成，与新建项目/演示案例同一口径。
  */
 export function demoProject(): Project {
-  return buildSkeletonProject({
+  return withDefaultSourceTags(buildSkeletonProject({
     id: "demo-dukou",
     title: "渡口", genre: "年代情感", episodes: 60, episodeSeconds: 90,
     aspect: "9:16", budget: 60, style: "写实电影感",
@@ -36,5 +37,5 @@ export function demoProject(): Project {
       "老周撑篙，陆则明从船篷后走出",
       "两人对视，陆则明攥着信的手特写",
     ],
-  });
+  }));
 }

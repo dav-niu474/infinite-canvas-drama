@@ -202,3 +202,61 @@ describe("演示集《渡口》同步后结构", () => {
     expect(prog.budget).toBe(60);
   });
 });
+
+import {
+  PITCH_SECTIONS, assetCostShares, benchmarkRows, pitchImpact, pitchRisks,
+  relationshipEdges, sellingPoints,
+} from "@/lib/showcase";
+
+describe("企划案纯函数（卖点/关系/成本占比/风险/对标/影响）", () => {
+  it("五章顺序与 scope 对齐局部重生成接口", () => {
+    expect(PITCH_SECTIONS.map((s) => s.label)).toEqual(
+      ["改编说明", "人物表", "爽点表", "分集梗概", "资产清单"]);
+    expect(PITCH_SECTIONS.map((s) => s.scope)).toEqual([
+      "outline.adaptation", "outline.characters", "outline.shuangdian",
+      "outline.episodeSynopsis", "outline.assetList"]);
+  });
+  it("卖点三卡与人物关系图数据", () => {
+    const p = changanDemoProject();
+    const outline = p.nodes.find((n) => n.type === "outline")!;
+    const contents = outline.data.episodeContents as never[];
+    const sells = sellingPoints({
+      title: p.title, genre: p.meta.genre, episodes: 12, episodeSeconds: 90,
+      style: p.meta.style, contents: contents as never,
+    });
+    expect(sells.map((s) => s.title)).toEqual(["题材红利", "爽点机制", "视觉风格"]);
+    expect(sells[1].body).toContain("爆点集");
+    const rels = relationshipEdges(extractLeads(p.nodes));
+    expect(rels[0].from).toBe("裴行之");
+    expect(rels.map((r) => r.to)).toEqual(["沈砚", "老刘"]);
+  });
+  it("资产成本占比合计约 100 且角色最高", () => {
+    const shares = assetCostShares([
+      { kind: "角色", name: "甲", detail: "" }, { kind: "角色", name: "乙", detail: "" },
+      { kind: "场景", name: "夜街", detail: "" }, { kind: "道具", name: "铜牌", detail: "" },
+    ], 100);
+    expect(shares.reduce((s, a) => s + a.share, 0)).toBeGreaterThanOrEqual(98);
+    expect(shares[0].kind).toBe("角色");
+    expect(shares[0].estCost).toBeGreaterThan(0);
+  });
+  it("风险与对标：弱钩子被标黄，对标行完整", () => {
+    const contents = generateEpisodeContents({ title: "测试", genre: "悬疑推理", episodes: 12 });
+    const risks = pitchRisks({ contents, assetShares: [], episodes: 12, budget: 120 });
+    expect(risks.length).toBeGreaterThan(0);
+    const weak = [{ index: 1, title: "弱", synopsis: "平淡", hook: "弱钩子", suspense: "?", intensity: 50 }];
+    expect(pitchRisks({ contents: weak, assetShares: [], episodes: 60, budget: 30 })
+      .some((r) => r.title.includes("弱钩子"))).toBe(true);
+    const bench = benchmarkRows({ contents, episodes: 12, episodeSeconds: 90 });
+    expect(bench.map((b) => b.label)).toEqual(["总集数", "单集时长", "平均爽点强度", "爆点集间隔"]);
+  });
+  it("改动影响：过期节点、受影响集与重跑预估", () => {
+    const p = changanDemoProject();
+    expect(pitchImpact(p).staleNodes).toEqual([]);
+    const seg = p.nodes.find((n) => n.type === "segment")!;
+    seg.status = "stale";
+    const impact = pitchImpact(p);
+    expect(impact.staleNodes.map((n) => n.id)).toEqual([seg.id]);
+    expect(impact.affectedEpisodes).toContain(1);
+    expect(impact.rerunEstimate).toBeCloseTo(Number(seg.data.duration) * 0.25, 2);
+  });
+});

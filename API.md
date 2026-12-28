@@ -88,7 +88,7 @@
 | GET | `/api/projects/{id}/assets` | 资产库：character/scene/prop 节点 + `version`（锚点版本）/ `anchor` / `variants` / `takeCount` / `activeTake` / `downstreamCount` |
 | GET | `/api/projects/{id}/confirm-gates` | 确认门列表（skeleton 骨架拍板 / anchor 锚点确认 / quote 报价批准 / final-review 成片复核） |
 | POST | `/api/projects/{id}/confirm-gates` | 设置确认门 `{gateId, approved}`（也接受 `{id, approved}`；approved 省略时取反）；批准写 `approvedAt`、取消清除；返回全部门列表。gateId 非法 `400 invalid_gate`。报价批准时 quote 门会被 approve 端点自动置已批准 |
-| POST | `/api/projects/{id}/gates` | 跑质量门（核心校验器子集），结果写回各节点 `gateResults`；返回 `{results, passed, failed, allPassed}` |
+| POST | `/api/projects/{id}/gates` | 跑 60 道质量门（O大纲14/C角色6/A美术8/S剧本10/T站位8/B分镜14，每条含编号 no/名称/定位 nodeId+field/修复建议 fix），结果写回各节点 `gateResults`；返回 `{results, passed, failed, allPassed}` |
 | GET | `/api/projects/{id}/gates` | 同 POST（兼容只读调用，同样会写回 gateResults） |
 
 ### 报价与生成
@@ -318,3 +318,38 @@ queued ──领取执行──▶ running ──适配器成功──▶ succee
 `lib/api-client.ts` 是类型化封装（全部端点方法 + `ApiError{code,message,status}`），
 网络失败抛 `code:"network_error"`。页面据此明确报错；localStorage 只作离线缓存
 （标注时间、只读），不静默回退造假数据。外部脚本可参考其方法签名调用本 API。
+
+## 供应商配置中心与执行引擎
+
+五层配置（渠道/分组/Key/用途/调用脚本）+ 用途路由 + 阶段执行。手把手接入见
+[`docs/接入真实模型.md`](docs/接入真实模型.md)，配置页 `/providers`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/provider-templates` | 预置模板 16 个（聚合/Anthropic/Gemini/Seedance/MiniMax/Kling/Vidu/Wan/PixVerse/Runway/ElevenLabs 等）：默认 baseUrl、模型清单、示意单价、拿 Key 入口 |
+| GET/POST | `/api/provider-instances` | 实例列表（脱敏 hasKey，含内置 mock）/ 从模板建实例 `{templateId,name?,channel?,group?,apiKey?,baseUrl?,model?,purposes?,enabled?,concurrency?,ratePerMinute?,unitPriceOverride?}` |
+| GET/PUT/DELETE | `/api/provider-instances/{id}` | 详情/更新（apiKey 空=保留，clearKey=true 清除）/删除（路由引用同步清理） |
+| POST | `/api/provider-instances/{id}/test` | 连通性测试：真实最小请求验 Key（models 模式拉清单不花钱；generate 模式最小生成可能小额费用，`skipGenerate:true` 只验清单；Mock 跳过）。结果写回 lastTest |
+| GET | `/api/provider-instances/{id}/models` | 真实拉取模型清单 + 模板预置清单 |
+| GET/PUT | `/api/routing` | 用途路由 text/image/video/voice：主实例+模型+备用链+切换策略（never/on_retryable/on_any_except_moderation_auth；审核/鉴权/缺 Key 永不切，切换记用量与账本） |
+| GET | `/api/usage?projectId=&instanceId=` | 用量聚合：按实例/模型/项目/用途的调用数、预估 vs 实际成本、token/字数 + 最近 50 条事件 |
+| GET/PUT | `/api/prompt-templates` | 阶段提示词模板（shuohao 逻辑内置）查看/编辑，`template:null` 恢复默认 |
+| GET/PUT | `/api/engine/queue` | 引擎配置（全局并发/默认超时/重试）与队列状态（运行/等待/按实例） |
+| POST | `/api/projects/{id}/execute` | 阶段执行 `{stage}` 或全流程 `{pipeline:true,stages?}`。stage：outline/character/art/script/staging/storyboard（文本路由真实 LLM，Mock 时 planned 保留初稿）/anchor（锚点+三视图+空景+白底）/video/voice（建任务走队列）/editor（ffmpeg 合成计划）/qc（质量门） |
+
+生成类端点（`generate`/`approve`）不传 `providerId` 时按用途路由执行（默认主实例 mock，
+配真实供应商即真实调用）；传 `providerId` 可为实例 id 或旧适配器 id。任务新增字段：
+`stage/routePurpose/instanceId/fallbackAttempts/usage`，结果含 `instanceId/costSource`
+（provider=适配器回执价，estimated=按单价预估对账）。
+
+## 开场站位与来源标注
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/projects/{id}/staging` | 读站位：认图物件（4–20，含俯视 plan 坐标/可坐/框）、placements（在不在场/物件/侧别/坐标/坐站/朝向/进场方向）、extras 群演、程序生成走位句、readFrom（image 实认/prompt 草稿） |
+| PUT | `/api/projects/{id}/staging` | 保存拖拽站位 `{placements, extras?}`：服务端重算走位句（方位按场景东南西北），下游分镜标过期，返回 `{nodeId, staging, staleNodeIds}` |
+| POST | `/api/projects/{id}/staging/recognize` | 认图 `{imageUrl?, providerId?, model?}`：providerId=mock 返回示例识别（草稿明说）；真实多模态（text 用途路由或指定实例）须传 imageUrl，模型只认图里真有的物件，件数/重名校验不过拒绝落库 |
+
+来源标注挂在节点 `data.sourceTags[]`：`{field,label,kind:stated|inferred|default,evidence,value?}`。
+stated 必须附原文逐字证据（质量门 C06 对账），inferred/default 如实标注；企划案与检查器
+以徽标呈现、可筛选只看推断项、点击看证据。骨架/Mock 初稿由服务端规范化时补默认标注。

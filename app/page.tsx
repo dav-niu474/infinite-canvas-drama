@@ -10,21 +10,27 @@ import { demoProject } from "@/lib/demo";
 import { compileSegment } from "@/lib/compiler";
 import {
   api, ApiError,
-  type LedgerResponse, type SanitizedProject, type SanitizedProvider, type Task,
+  type LedgerResponse, type RegenCandidate, type SanitizedProject, type SanitizedProvider, type Task,
 } from "@/lib/api-client";
 import {
   NODE_TYPE_LABEL, REF_ROLE_LABEL,
-  type CanvasNode, type Episode, type GateResult, type LaneId, type NodeType, type Quote, type RefRole,
+  type CanvasNode, type Episode, type GateResult, type LaneId, type NodeType, type NodeVersion,
+  type Quote, type RefRole,
 } from "@/lib/types";
+import { StagingEditor } from "@/components/staging-editor";
+import { SourceTagList } from "@/components/source-tags";
+import { collectSourceTags, sourceTagsOf, withDefaultSourceTags } from "@/lib/source-tags";
+import { normalizeStagingData, type StagingData } from "@/lib/staging";
 import {
-  GUIDE_STEPS, STAGES, buildSkeletonProject, changanDemoProject, coverForGenre, coverGradient,
-  extractLeads, findFreeSlot, layoutStageNodes, leadsForGenre, loglineFor, previewForNode,
-  projectProgress, resolveOverlaps, stageIndexForType, stripTitle,
-  type EpisodeContent, type Lead,
+  GUIDE_STEPS, PITCH_SECTIONS, STAGES, assetCostShares, benchmarkRows, buildSkeletonProject,
+  changanDemoProject, coverForGenre, coverGradient, extractLeads, findFreeSlot, layoutStageNodes,
+  leadsForGenre, loglineFor, pitchImpact, pitchRisks, previewForNode, projectProgress,
+  relationshipEdges, resolveOverlaps, sellingPoints, stageIndexForType, stripTitle,
+  type EpisodeContent, type Lead, type PitchSection, type PitchSectionId,
 } from "@/lib/showcase";
 
 /**
- * 四视图：项目首页片单 → 分集页推广横幅 → 大纲五件套企划案 → 纵深景别画布。
+ * 四视图：项目首页片单（直达企划案）→ 企划案独立页 → 分集纯生产视图 → 纵深景别画布。
  * 数据全部走服务端 API（lib/api-client），以服务端返回为准刷新。
  * localStorage 只作离线缓存：API 不可用时明确报错并标注缓存时间，写操作禁用，
  * 绝不静默回退本地造假数据。生成默认 Mock（界面明说），真实供应商走 BYOK。
@@ -678,6 +684,24 @@ export default function Page() {
     } catch (err) { showError(err, "更新锚点失败"); } finally { setBusy(null); }
   };
 
+  const saveStaging = async (data: StagingData) => {
+    if (!project || !guardOnline()) return;
+    setBusy("保存站位");
+    try {
+      const r = await api.saveStaging(project.id, { placements: data.placements, extras: data.extras });
+      await refresh(project.id);
+      setNotice(`站位已保存，走位句已程序生成${r.staleNodeIds?.length ? `，${r.staleNodeIds.length} 个下游节点标过期` : ""}。`);
+    } catch (err) { showError(err, "保存站位失败"); } finally { setBusy(null); }
+  };
+  const recognizeStaging = async () => {
+    if (!project || !guardOnline()) return;
+    setBusy("认图");
+    try {
+      const r = await api.recognizeStaging(project.id, { providerId: genProviderId });
+      await refresh(project.id);
+      setNotice(`认图完成（${r.staging.readFrom === "image" ? "场景图实认" : "推算草稿"}，${r.staging.recognized.length} 件）：${r.note ?? ""}`);
+    } catch (err) { showError(err, "认图失败"); } finally { setBusy(null); }
+  };
   const importNovel = async () => {
     if (!project || !novelText.trim() || !guardOnline()) return;
     const chapters = (novelText.match(/第[0-9一二三四五六七八九十百千]+章/g) ?? []).length;
@@ -753,16 +777,149 @@ export default function Page() {
     } catch (err) { showError(err, "切换 take 失败"); }
   };
 
-  const saveOutline = async (data: Record<string, unknown>) => {
+  /* ---------- 企划案：逐件确认 / 拍板锁定 / 批注 / 局部重生成 / 版本回退 ---------- */
+
+  const pitchPatch = async (patch: Record<string, unknown>) => {
+    if (!project) return null;
+    const outline = outlineOf(project);
+    if (!outline) { setNotice("本项目没有大纲节点。"); return null; }
+    await api.updateNode(project.id, outline.id, { data: patch });
+    return refresh(project.id);
+  };
+
+  const savePitchSection = async (section: PitchSectionId, data: Record<string, unknown>) => {
     if (!project || !guardOnline()) return;
     const outline = outlineOf(project);
     if (!outline) { setNotice("本项目没有大纲节点。"); return; }
-    setBusy("保存大纲");
+    const locked = typeof outline.data.pitchLockedAt === "string" && outline.data.pitchLockedAt;
+    const version = Number(outline.data.pitchVersion ?? 0);
+    const confirmed = ((outline.data.pitchConfirmed as string[]) ?? []).filter((x) => x !== section);
+    setBusy("保存企划案");
     try {
-      await api.updateNode(project.id, outline.id, { data });
+      const fresh = await pitchPatch(locked
+        ? { ...data, pitchVersion: version + 1, pitchConfirmed: confirmed }
+        : data);
+      if (locked) await api.setConfirmGate(project.id, "skeleton", false);
+      const after = locked ? await refresh(project.id) : fresh;
+      const impact = after ? pitchImpact(after) : null;
+      setNotice(locked
+        ? `已保存，企划案升为 v${version + 1}：该件确认已重置、骨架门回退待重新拍板${impact && impact.staleNodes.length ? `，${impact.staleNodes.length} 个下游节点已过期，重跑预估 ¥${impact.rerunEstimate.toFixed(2)}` : ""}。`
+        : "已保存到大纲节点（服务端落盘）。");
+    } catch (err) { showError(err, "保存企划案失败"); } finally { setBusy(null); }
+  };
+
+  const togglePitchConfirm = async (section: PitchSectionId, confirmedNow: boolean) => {
+    if (!project || !guardOnline()) return;
+    const outline = outlineOf(project);
+    if (!outline) return;
+    const cur = new Set((outline.data.pitchConfirmed as string[]) ?? []);
+    if (confirmedNow) cur.add(section); else cur.delete(section);
+    setBusy("逐件确认");
+    try {
+      await pitchPatch({ pitchConfirmed: [...cur] });
+      setNotice(`「${PITCH_SECTIONS.find((x) => x.id === section)?.label}」${confirmedNow ? "已确认" : "已取消确认"}（${cur.size}/5）。`);
+    } catch (err) { showError(err, "逐件确认失败"); } finally { setBusy(null); }
+  };
+
+  const lockPitch = async () => {
+    if (!project || !guardOnline()) return;
+    const outline = outlineOf(project);
+    if (!outline) { setNotice("本项目没有大纲节点。"); return; }
+    const version = Number(outline.data.pitchVersion ?? 0);
+    const locked = typeof outline.data.pitchLockedAt === "string" && outline.data.pitchLockedAt;
+    const next = locked ? version + 1 : Math.max(1, version);
+    setBusy("骨架拍板");
+    try {
+      await pitchPatch({
+        pitchVersion: next, pitchLockedAt: new Date().toISOString(),
+        pitchConfirmed: PITCH_SECTIONS.map((x) => x.id),
+      });
+      await api.setConfirmGate(project.id, "skeleton", true);
       await refresh(project.id);
-      setNotice("大纲五件套已保存到大纲节点（服务端落盘）。");
-    } catch (err) { showError(err, "保存大纲失败"); } finally { setBusy(null); }
+      setNotice(`骨架已拍板，企划案锁定 v${next}（确认门已保存）。锁定后改动将生成 v${next + 1} 并标出受影响集与重跑成本。`);
+    } catch (err) { showError(err, "骨架拍板失败"); } finally { setBusy(null); }
+  };
+
+  const addPitchNote = async (section: PitchSectionId, text: string) => {
+    if (!project || !guardOnline()) return;
+    const outline = outlineOf(project);
+    if (!outline) return;
+    const notes = { ...((outline.data.pitchNotes as Record<string, { text: string; at: string }[]>) ?? {}) };
+    notes[section] = [...(notes[section] ?? []), { text, at: new Date().toISOString() }];
+    setBusy("加批注");
+    try {
+      await pitchPatch({ pitchNotes: notes });
+      setNotice("批注已保存到企划案（不改内容、不触发版本）。");
+    } catch (err) { showError(err, "加批注失败"); } finally { setBusy(null); }
+  };
+
+  const regenPitch = async (section: PitchSectionId, instruction: string): Promise<RegenCandidate | null> => {
+    if (!project || !guardOnline()) return null;
+    const outline = outlineOf(project);
+    if (!outline) { setNotice("本项目没有大纲节点。"); return null; }
+    const scope = PITCH_SECTIONS.find((x) => x.id === section)?.scope ?? "outline.adaptation";
+    setBusy("局部重生成");
+    try {
+      const r = await api.regenerateNode(outline.id, {
+        scope, instruction: instruction || undefined,
+        mode: instruction ? "instructed" : "direct", projectId: project.id,
+      });
+      if (!r.candidate) { setNotice("重生成未返回候选。"); return null; }
+      setNotice(`新版候选已生成（${r.candidate.model}，¥${r.candidate.cost.toFixed(2)}），尚未落库：对比后选「用新版」才替换。`);
+      return r.candidate;
+    } catch (err) { showError(err, "局部重生成失败"); return null; } finally { setBusy(null); }
+  };
+
+  const acceptRegenPitch = async (section: PitchSectionId, candidate: RegenCandidate) => {
+    if (!project || !guardOnline()) return;
+    const outline = outlineOf(project);
+    const locked = typeof outline?.data.pitchLockedAt === "string" && outline.data.pitchLockedAt;
+    const version = Number(outline?.data.pitchVersion ?? 0);
+    setBusy("应用新版");
+    try {
+      const r = await api.acceptRegenerate(candidate.nodeId, candidate);
+      if (locked) {
+        const fresh = await refresh(project.id);
+        const freshOutline = outlineOf(fresh);
+        const confirmed = ((freshOutline?.data.pitchConfirmed as string[]) ?? []).filter((x) => x !== section);
+        await api.updateNode(project.id, candidate.nodeId, {
+          data: { pitchVersion: version + 1, pitchConfirmed: confirmed },
+        });
+      }
+      const after = await refresh(project.id);
+      const impact = pitchImpact(after);
+      setNotice(`新版已应用${locked ? `，企划案升为 v${version + 1}` : ""}：${r.staleNodeIds.length} 个下游标过期`
+        + `${r.rolledBackGates.length ? `，确认门回退（${r.rolledBackGates.join("、")}）` : ""}`
+        + `${r.ledgerEntry ? `，费用 ¥${r.ledgerEntry.amount.toFixed(2)} 入账` : ""}`
+        + `${impact.affectedEpisodes.length ? `，受影响集：第 ${impact.affectedEpisodes.join("、")} 集` : ""}。`);
+    } catch (err) { showError(err, "应用新版失败"); } finally { setBusy(null); }
+  };
+
+  const loadPitchVersions = async (): Promise<NodeVersion[]> => {
+    if (!project || !guardOnline()) return [];
+    const outline = outlineOf(project);
+    if (!outline) return [];
+    try {
+      const r = await api.listNodeVersions(outline.id, project.id);
+      return r.versions;
+    } catch (err) { showError(err, "读取版本历史失败"); return []; }
+  };
+
+  const rollbackPitch = async (versionId: string) => {
+    if (!project || !guardOnline()) return;
+    const outline = outlineOf(project);
+    if (!outline) return;
+    const locked = typeof outline.data.pitchLockedAt === "string" && outline.data.pitchLockedAt;
+    const version = Number(outline.data.pitchVersion ?? 0);
+    setBusy("版本回退");
+    try {
+      const r = await api.rollbackNodeVersion(outline.id, versionId, project.id);
+      if (locked) {
+        await api.updateNode(project.id, outline.id, { data: { pitchVersion: version + 1 } });
+      }
+      await refresh(project.id);
+      setNotice(`已回退到该版本之前的值${locked ? `，企划案升为 v${version + 1}` : ""}：${r.staleNodeIds.length} 个下游标过期，回退不收费。`);
+    } catch (err) { showError(err, "版本回退失败"); } finally { setBusy(null); }
   };
 
   /* ---------- 演示引导 8 步（每步真实执行） ---------- */
@@ -783,8 +940,7 @@ export default function Page() {
           break;
         case "skeleton":
           setView("outline");
-          await approveGate("skeleton", true);
-          setNotice("骨架已拍板（确认门已保存到服务端）。五件套可在本页逐项查看、点「编辑」修改。");
+          await lockPitch();
           break;
         case "anchor": {
           enterCanvas(episodes[0]);
@@ -904,7 +1060,7 @@ export default function Page() {
           {project && view !== "home" && (
             <>
               <button className={view === "episodes" ? "primary" : "ghost"} onClick={() => setView("episodes")}>分集</button>
-              <button className={view === "outline" ? "primary" : "ghost"} onClick={() => setView("outline")}>大纲五件套</button>
+              <button className={view === "outline" ? "primary" : "ghost"} onClick={() => setView("outline")}>企划案</button>
               <button className={view === "canvas" ? "primary" : "ghost"} onClick={() => enterCanvas(currentEpisode ?? undefined)}>画布</button>
             </>
           )}
@@ -916,6 +1072,7 @@ export default function Page() {
           </button>
         )}
         <button disabled={!!busy || offline} onClick={() => void startDemo()}>▶ 开始演示《长安夜行人》</button>
+        <a href="/providers"><button>供应商配置</button></a>
         <button className="primary" disabled={offline} onClick={() => setShowCreate(true)}>＋ 新建项目</button>
       </header>
 
@@ -966,6 +1123,14 @@ export default function Page() {
                       <button className="ghost danger" style={{ padding: "2px 8px" }} disabled={!!busy || offline}
                         onClick={(e) => { e.stopPropagation(); void deleteProjectById(p); }}>删除</button>
                     </div>
+                    <div className="btn-row" style={{ marginTop: 10 }}>
+                      <button className="primary" style={{ flex: 1 }}
+                        onClick={(e) => { e.stopPropagation(); void openProject(p.id, "outline"); }}>企划案</button>
+                      <button style={{ flex: 1 }}
+                        onClick={(e) => { e.stopPropagation(); void openProject(p.id, "episodes"); }}>分集生产</button>
+                      <button style={{ flex: 1 }}
+                        onClick={(e) => { e.stopPropagation(); void openProject(p.id, "canvas"); }}>画布</button>
+                    </div>
                   </div>
                 </article>
               );
@@ -1003,14 +1168,33 @@ export default function Page() {
             </div>
             <div className="btn-row" style={{ marginTop: 26 }}>
               <button className="primary" onClick={() => enterCanvas(episodes[0])}>进入画布制作</button>
-              <button onClick={() => setView("outline")}>大纲五件套企划案</button>
+              <button onClick={() => setView("outline")}>企划案</button>
               <button disabled={offline} onClick={() => void exportFile("json").catch((e) => showError(e, "导出失败"))}>导出项目 JSON</button>
               <button disabled={offline} onClick={() => void exportFile("srt").catch((e) => showError(e, "导出失败"))}>导出字幕 SRT</button>
               <button className="danger" disabled={!!busy || offline} onClick={() => void deleteProjectById(project)}>删除项目</button>
             </div>
           </div>
+          <div className="production-strip">
+            <span>生产总览</span>
+            <span>已完成 {episodes.filter((e) => e.status === "completed").length} 集</span>
+            <span>制作中 {episodes.filter((e) => e.status === "in-progress").length} 集</span>
+            <span>骨架已备 {episodes.filter((e) => e.status === "skeleton").length} 集</span>
+            <span>待开工 {episodes.filter((e) => e.status === "empty").length} 集</span>
+            <span>过期节点 {project.nodes.filter((n) => n.status === "stale").length} 个</span>
+            <span className="gold">已花 ¥{spent.toFixed(2)} / 预算 ¥{project.meta.budget}</span>
+            <span className="spacer" />
+            <button onClick={() => setView("outline")}>企划案（定方向）→</button>
+          </div>
           <div className="ep-grid">
-            {episodes.map((e) => (
+            {episodes.map((e) => {
+              const epNodes = project.nodes.filter((n) => e.nodeIds.includes(n.id));
+              const epDone = epNodes.filter((n) => n.status === "completed").length;
+              const epPct = epNodes.length ? Math.round((epDone / epNodes.length) * 100) : 0;
+              const epCost = project.ledger
+                .filter((l) => l.kind === "charge" && e.nodeIds.includes(l.nodeId))
+                .reduce((sum, l) => sum + l.amount, 0);
+              const epStale = epNodes.filter((n) => n.status === "stale").length;
+              return (
               <article key={e.id} className="ep-card" onClick={() => enterCanvas(e)}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span className="ep-no">EP {String(e.index).padStart(2, "0")}</span>
@@ -1024,17 +1208,28 @@ export default function Page() {
                     {e.suspense && <>悬念：{e.suspense}</>}
                   </div>
                 )}
+                <div className="progress-track"><div className="progress-fill" style={{ width: `${epPct}%` }} /></div>
+                <div className="meta-line">
+                  <span>节点 {epDone}/{epNodes.length} · {epPct}%{epStale ? ` · 过期 ${epStale}` : ""}</span>
+                  <span>本集已花 ¥{epCost.toFixed(2)}</span>
+                </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
 
-      {/* ---------- 大纲五件套企划案 ---------- */}
+      {/* ---------- 企划案独立页 ---------- */}
       {view === "outline" && project && (
-        <OutlineView
+        <PitchView
           project={project} episodes={episodes} busy={busy} offline={offline}
-          onSave={saveOutline} onCanvas={() => enterCanvas(episodes[0])}
+          onSaveSection={savePitchSection} onToggleConfirm={togglePitchConfirm}
+          onLock={lockPitch} onAddNote={addPitchNote}
+          onRegen={regenPitch} onAcceptRegen={acceptRegenPitch}
+          onLoadVersions={loadPitchVersions} onRollback={rollbackPitch}
+          onCanvas={(ep) => enterCanvas(ep ?? episodes[0])}
+          onEpisodes={() => setView("episodes")}
         />
       )}
 
@@ -1055,7 +1250,7 @@ export default function Page() {
             </div>
             <div className="btn-row">
               <button onClick={() => setView("episodes")}>← 分集页</button>
-              <button onClick={() => setView("outline")}>大纲五件套</button>
+              <button onClick={() => setView("outline")}>企划案</button>
             </div>
 
             <div className="panel-h">确认门（人工只在此出手）</div>
@@ -1188,6 +1383,7 @@ export default function Page() {
               onDeleteNode={(id) => void deleteNodes([id])}
               onDeleteEdge={(id) => void deleteEdges([id])}
               onActivateTake={(id) => void activateTake(id)} onJump={jumpToNode}
+              onSaveStaging={saveStaging} onRecognizeStaging={recognizeStaging}
             />
             {quote && (
               <>
@@ -1208,7 +1404,8 @@ export default function Page() {
                 <div className="panel-h">质量门结果（{gatesPassed}/{gates.length}）</div>
                 {gates.map((g, i) => (
                   <div key={i} className={`gate-line ${g.passed ? "ok" : "err"}`}>
-                    {g.passed ? "✓" : "✗"} [{g.stage}] {g.message}
+                    {g.passed ? "✓" : "✗"} {g.no ? `${g.no} ` : ""}[{g.stage}] {g.name ? `${g.name}：` : ""}{g.message}
+                    {!g.passed && g.fix ? <span className="muted">（修复：{g.fix}{g.field ? ` · 字段 ${g.field}` : ""}）</span> : null}
                   </div>
                 ))}
               </>
@@ -1349,23 +1546,29 @@ export default function Page() {
 
 /* ---------------- 大纲五件套企划案 ---------------- */
 
-const OUTLINE_SECTIONS = [
-  { id: "adaptation", label: "改编说明" },
-  { id: "characters", label: "人物表" },
-  { id: "hooks", label: "爽点表" },
-  { id: "episodes", label: "分集梗概" },
-  { id: "assets", label: "资产清单" },
-] as const;
-type OutlineSection = typeof OUTLINE_SECTIONS[number]["id"];
+/* ---------------- 企划案独立页（Series Bible） ---------------- */
 
-function OutlineView({ project, episodes, busy, offline, onSave, onCanvas }: {
+function pitchText(v: unknown): string {
+  if (v === null || v === undefined) return "—";
+  if (typeof v === "string" || typeof v === "number") return String(v);
+  if (Array.isArray(v)) return v.map((x) => pitchText(x)).join("\n");
+  return JSON.stringify(v, null, 2);
+}
+
+function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleConfirm,
+  onLock, onAddNote, onRegen, onAcceptRegen, onLoadVersions, onRollback, onCanvas, onEpisodes }: {
   project: SanitizedProject; episodes: Episode[]; busy: string | null; offline: boolean;
-  onSave: (data: Record<string, unknown>) => Promise<void>; onCanvas: () => void;
+  onSaveSection: (section: PitchSectionId, data: Record<string, unknown>) => Promise<void>;
+  onToggleConfirm: (section: PitchSectionId, confirmed: boolean) => Promise<void>;
+  onLock: () => Promise<void>;
+  onAddNote: (section: PitchSectionId, text: string) => Promise<void>;
+  onRegen: (section: PitchSectionId, instruction: string) => Promise<RegenCandidate | null>;
+  onAcceptRegen: (section: PitchSectionId, candidate: RegenCandidate) => Promise<void>;
+  onLoadVersions: () => Promise<NodeVersion[]>;
+  onRollback: (versionId: string) => Promise<void>;
+  onCanvas: (ep?: Episode) => void; onEpisodes: () => void;
 }) {
   const outline = outlineOf(project);
-  const [section, setSection] = useState<OutlineSection>("adaptation");
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState({ adaptation: "", characters: "", hooks: "", episodeSynopsis: "", assetList: "" });
   const d = outline?.data ?? {};
   const leads = extractLeads(project.nodes, 6);
   const characterCards = (d.characterCards as (Lead & { arc?: string })[] | undefined)
@@ -1382,233 +1585,507 @@ function OutlineView({ project, episodes, busy, offline, onSave, onCanvas }: {
       .map((n) => ({ kind: NODE_TYPE_LABEL[n.type], name: stripTitle(n.title), detail: String(n.data.profile ?? n.data.emptyShot ?? n.data.whiteBg ?? "") }));
   const pal = coverForGenre(project.meta.genre, project.title);
   const prog = projectProgress(project);
+  const confirmed = new Set((d.pitchConfirmed as string[] | undefined) ?? []);
+  const pitchVersion = Number(d.pitchVersion ?? 0);
+  const lockedAt = typeof d.pitchLockedAt === "string" ? d.pitchLockedAt : "";
+  const notes = (d.pitchNotes as Record<string, { text: string; at: string }[]> | undefined) ?? {};
+  const shares = assetCostShares(assetCards, project.meta.budget);
+  const risks = pitchRisks({ contents, assetShares: shares, episodes: project.meta.episodes, budget: project.meta.budget });
+  const bench = benchmarkRows({ contents, episodes: project.meta.episodes, episodeSeconds: project.meta.episodeSeconds });
+  const impact = pitchImpact(project);
+  const gateResults = project.nodes.flatMap((n) => n.gateResults);
+  const gatesPassedCount = gateResults.filter((g) => g.passed).length;
+  const skeletonApproved = project.confirmGates.find((g) => g.id === "skeleton")?.approved ?? false;
+  const sells = sellingPoints({
+    title: project.title, genre: project.meta.genre, episodes: project.meta.episodes,
+    episodeSeconds: project.meta.episodeSeconds, style: project.meta.style, contents,
+  });
+  const rels = relationshipEdges(characterCards);
 
-  const startEdit = () => {
-    setDraft({
-      adaptation: String(d.adaptation ?? ""),
-      characters: ((d.characters as string[]) ?? []).join("\n"),
-      hooks: ((d.hooks as string[]) ?? []).join("\n"),
-      episodeSynopsis: String(d.episodeSynopsis ?? ""),
-      assetList: ((d.assetList as string[]) ?? []).join("\n"),
-    });
-    setEditing(true);
+  const [active, setActive] = useState<string>("cover");
+  const [editing, setEditing] = useState<PitchSectionId | null>(null);
+  const [draft, setDraft] = useState("");
+  const [instructions, setInstructions] = useState<Record<string, string>>({});
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [candidate, setCandidate] = useState<{ section: PitchSectionId; cand: RegenCandidate } | null>(null);
+  const [versions, setVersions] = useState<NodeVersion[] | null>(null);
+  const [riskRead, setRiskRead] = useState(false);
+  const scrollRef = useRef<HTMLElement | null>(null);
+
+  const jump = (id: string) => {
+    setActive(id);
+    document.getElementById(`pitch-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-  const save = async () => {
-    const names = draft.characters.split("\n").map((s) => s.trim()).filter(Boolean);
-    await onSave({
-      adaptation: draft.adaptation,
-      characters: names,
-      characterCards: names.map((name, i) => ({ ...(characterCards[i] ?? { role: "主演", profile: "", arc: "" }), name })),
-      hooks: draft.hooks.split("\n").map((s) => s.trim()).filter(Boolean),
-      episodeSynopsis: draft.episodeSynopsis,
-      assetList: draft.assetList.split("\n").map((s) => s.trim()).filter(Boolean),
-    });
-    setEditing(false);
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const ids = ["cover", ...PITCH_SECTIONS.map((s) => s.id), "risk", "lock"];
+    let cur = "cover";
+    for (const id of ids) {
+      const node = document.getElementById(`pitch-${id}`);
+      if (node && node.offsetTop - el.offsetTop <= el.scrollTop + 90) cur = id;
+    }
+    setActive(cur);
   };
 
-  const W = 920, H = 230, PAD = 36;
+  const startEdit = (section: PitchSectionId) => {
+    setDraft(section === "adaptation" ? String(d.adaptation ?? "")
+      : section === "characters" ? ((d.characters as string[]) ?? characterCards.map((c) => c.name)).join("\n")
+      : section === "hooks" ? ((d.hooks as string[]) ?? []).join("\n")
+      : section === "episodes" ? String(d.episodeSynopsis ?? contents[0]?.synopsis ?? "")
+      : ((d.assetList as string[]) ?? []).join("\n"));
+    setEditing(section);
+  };
+  const saveEdit = async (section: PitchSectionId) => {
+    const lines = draft.split("\n").map((s) => s.trim()).filter(Boolean);
+    const data: Record<string, unknown> = section === "adaptation" ? { adaptation: draft }
+      : section === "characters" ? {
+          characters: lines,
+          characterCards: lines.map((name, i) => ({ ...(characterCards[i] ?? { role: "主演", profile: "", arc: "" }), name })),
+        }
+      : section === "hooks" ? { hooks: lines }
+      : section === "episodes" ? { episodeSynopsis: draft }
+      : { assetList: lines };
+    await onSaveSection(section, data);
+    setEditing(null);
+  };
+  const doRegen = async (section: PitchSectionId) => {
+    const cand = await onRegen(section, (instructions[section] ?? "").trim());
+    if (cand) setCandidate({ section, cand });
+  };
+
+  const chapterHead = (s: PitchSection) => (
+    <div className="pitch-chapter-head">
+      <div>
+        <div className="pitch-no">第 {s.no} 章</div>
+        <h3>{s.label}</h3>
+        <p className="pitch-decides">{s.decides}</p>
+      </div>
+      <div className="pitch-chapter-actions">
+        <button className={confirmed.has(s.id) ? "primary" : ""} disabled={!!busy || offline || !outline}
+          onClick={() => void onToggleConfirm(s.id, !confirmed.has(s.id))}>
+          {confirmed.has(s.id) ? "✓ 已确认" : "确认这一件"}
+        </button>
+        <button disabled={!outline || offline} onClick={() => editing === s.id ? setEditing(null) : startEdit(s.id)}>
+          {editing === s.id ? "取消编辑" : "编辑"}
+        </button>
+      </div>
+    </div>
+  );
+
+  const regenBlock = (s: PitchSection) => (
+    <div className="pitch-regen">
+      <div className="pitch-regen-row">
+        <input placeholder={`给「${s.label}」的修改意见（可空，如：爽点再狠一点）`}
+          value={instructions[s.id] ?? ""} disabled={offline}
+          onChange={(e) => setInstructions({ ...instructions, [s.id]: e.target.value })} />
+        <button disabled={!!busy || offline || !outline} onClick={() => void doRegen(s.id)}>
+          {(instructions[s.id] ?? "").trim() ? "带意见重生成" : "局部重生成"}
+        </button>
+      </div>
+      {candidate?.section === s.id && (
+        <div className="pitch-compare">
+          <div className="pitch-compare-col">
+            <h5>旧版</h5><pre>{pitchText(candidate.cand.oldValue)}</pre>
+          </div>
+          <div className="pitch-compare-col new">
+            <h5>新版候选 · {candidate.cand.model} · ¥{candidate.cand.cost.toFixed(2)}</h5>
+            <pre>{pitchText(candidate.cand.newValue)}</pre>
+          </div>
+          <div className="btn-row">
+            <button className="primary" disabled={!!busy || offline}
+              onClick={() => void onAcceptRegen(s.id, candidate.cand).then(() => setCandidate(null))}>
+              用新版（下游标过期、费用入账）
+            </button>
+            <button onClick={() => setCandidate(null)}>保留旧版（不收费）</button>
+          </div>
+        </div>
+      )}
+      <div className="pitch-regen-row">
+        <input placeholder="批注：评审意见记在这里，不改内容"
+          value={noteDrafts[s.id] ?? ""} disabled={offline}
+          onChange={(e) => setNoteDrafts({ ...noteDrafts, [s.id]: e.target.value })} />
+        <button disabled={!!busy || offline || !(noteDrafts[s.id] ?? "").trim()}
+          onClick={() => void onAddNote(s.id, (noteDrafts[s.id] ?? "").trim())
+            .then(() => setNoteDrafts({ ...noteDrafts, [s.id]: "" }))}>
+          加批注
+        </button>
+      </div>
+      {(notes[s.id] ?? []).map((n, i) => (
+        <div key={i} className="pitch-note">批注 · {new Date(n.at).toLocaleString()}：{n.text}</div>
+      ))}
+    </div>
+  );
+
+  const W = 980, H = 260, PAD = 40;
   const maxEp = Math.max(2, curve.length);
   const pts = curve.map((c, i) => [
     PAD + (i / (maxEp - 1)) * (W - PAD * 2),
-    H - 30 - (c.intensity / 100) * (H - 70),
+    H - 34 - (c.intensity / 100) * (H - 80),
   ] as const);
   const line = pts.map((p) => p.join(",")).join(" ");
-  const area = pts.length ? `${PAD},${H - 30} ${line} ${pts[pts.length - 1][0]},${H - 30}` : "";
+  const area = pts.length ? `${PAD},${H - 34} ${line} ${pts[pts.length - 1][0]},${H - 34}` : "";
+  const allConfirmed = PITCH_SECTIONS.every((s) => confirmed.has(s.id));
 
   return (
-    <section style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
-      <div style={{ padding: "20px 36px 0" }}>
-        <div style={{ display: "flex", alignItems: "baseline", gap: 14, flexWrap: "wrap" }}>
-          <h2 style={{ margin: 0, fontSize: 26, letterSpacing: 4 }}>{stripTitle(project.title)} · 企划案</h2>
+    <section className="pitch-page" ref={scrollRef} onScroll={onScroll}>
+      <nav className="pitch-nav">
+        <button className={active === "cover" ? "active" : ""} onClick={() => jump("cover")}>封面</button>
+        {PITCH_SECTIONS.map((s) => (
+          <button key={s.id} className={active === s.id ? "active" : ""} onClick={() => jump(s.id)}>
+            {s.no} {s.label}{confirmed.has(s.id) ? " ✓" : ""}
+          </button>
+        ))}
+        <button className={active === "risk" ? "active" : ""} onClick={() => jump("risk")}>风险与对标</button>
+        <button className={active === "lock" ? "active" : ""} onClick={() => jump("lock")}>拍板</button>
+        <span className="spacer" />
+        {pitchVersion > 0 && (
+          <span className="tag">企划案 v{pitchVersion}{lockedAt ? ` · 锁定于 ${new Date(lockedAt).toLocaleString()}` : ""}</span>
+        )}
+        <button onClick={onEpisodes}>分集生产页 →</button>
+        <button className="primary" onClick={() => onCanvas(episodes[0])}>进入画布</button>
+      </nav>
+
+      {/* 封面区 */}
+      <div id="pitch-cover" className="pitch-cover" style={{ background: coverGradient(pal) }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <span className="tag">{project.meta.genre}</span>
-          <span className="muted">{loglineOf(project)}</span>
-          <span className="spacer" />
-          {editing ? (
-            <>
-              <button onClick={() => setEditing(false)}>取消</button>
-              <button className="primary" disabled={!!busy || offline} onClick={() => void save()}>
-                {busy === "保存大纲" ? "保存中…" : "保存到大纲节点"}
-              </button>
-            </>
-          ) : (
-            <>
-              <button disabled={!outline || offline} onClick={startEdit}>编辑五件套</button>
-              <button className="primary" onClick={onCanvas}>进入画布</button>
-            </>
-          )}
+          <span className="tag plain" style={{ color: "rgba(243,234,216,.85)" }}>{project.meta.style}</span>
+          <span className="tag plain" style={{ color: "rgba(243,234,216,.85)" }}>系列企划案 Series Bible</span>
+          {isDemoCase(project) && <span className="tag">演示案例 · Mock</span>}
         </div>
-        <div className="metric-strip" style={{ marginTop: 16 }}>
+        <div className="pitch-title">{stripTitle(project.title)}</div>
+        <div className="pitch-logline">{loglineOf(project)}</div>
+        <div style={{ marginTop: 20 }}><LeadsRow leads={extractLeads(project.nodes)} light /></div>
+        <div className="metric-strip">
           <div className="metric"><div className="v">{project.meta.episodes}</div><div className="k">总集数</div></div>
           <div className="metric"><div className="v">{project.meta.episodeSeconds}s</div><div className="k">单集时长</div></div>
           <div className="metric"><div className="v">{project.meta.aspect}</div><div className="k">画幅</div></div>
           <div className="metric"><div className="v">¥{prog.spent.toFixed(2)}</div><div className="k">已花（Mock 记账）</div></div>
           <div className="metric"><div className="v">¥{project.meta.budget}</div><div className="k">预算</div></div>
-          <div className="metric"><div className="v">{characterCards.length} 人</div><div className="k">主要角色</div></div>
-          <div className="metric"><div className="v">{assetCards.length} 项</div><div className="k">资产清单</div></div>
+          <div className="metric"><div className="v">{confirmed.size}/5</div><div className="k">五件套已确认</div></div>
+          <div className="metric"><div className="v">{skeletonApproved ? "已拍板" : "待拍板"}</div><div className="k">骨架确认门</div></div>
         </div>
-        {!outline && <p className="warn">本项目没有大纲节点，五件套为空；新建项目会自动生成 Mock 初稿。</p>}
       </div>
 
-      <div className="outline-wrap">
-        <nav className="outline-nav">
-          {OUTLINE_SECTIONS.map((s) => (
-            <button key={s.id} className={section === s.id ? "active" : ""} onClick={() => setSection(s.id)}>
-              {s.label}
-            </button>
+      {/* 卖点区 */}
+      <div className="pitch-inner">
+        <div className="pitch-sell-lead">{loglineOf(project)}</div>
+        <div className="pitch-sell-grid">
+          {sells.map((s) => (
+            <div key={s.title} className="pitch-sell-card"><h4>{s.title}</h4><p>{s.body}</p></div>
           ))}
-          <div className="mock-note" style={{ padding: "16px 24px", lineHeight: 1.8 }}>
-            五件套为 Mock 初稿，默认只读；点「编辑五件套」修改后保存到大纲节点。
-          </div>
-        </nav>
-
-        <div className="outline-body">
-          {section === "adaptation" && (
-            <>
-              <h3>改编说明</h3>
-              <p className="muted">怎么改、保留什么、节奏如何排。</p>
-              {editing
-                ? <textarea rows={7} value={draft.adaptation} onChange={(e) => setDraft({ ...draft, adaptation: e.target.value })} />
-                : <p className="lead-text">{String(d.adaptation ?? "改编说明见画布大纲节点。")}</p>}
-              <div className="field-group">
-                <h5>第 1 集梗概</h5>
-                {editing
-                  ? <textarea rows={4} value={draft.episodeSynopsis} onChange={(e) => setDraft({ ...draft, episodeSynopsis: e.target.value })} />
-                  : <p className="lead-text">{String(d.episodeSynopsis ?? contents[0]?.synopsis ?? "")}</p>}
-              </div>
-              {(d.hook || d.suspense) ? (
-                <div className="field-group">
-                  <h5>钩子与悬念</h5>
-                  <div className="field-row"><span className="fk">冷开场钩子</span><span className="fv">{String(d.hook ?? "")}</span></div>
-                  <div className="field-row"><span className="fk">结尾悬念</span><span className="fv">{String(d.suspense ?? "")}</span></div>
-                </div>
-              ) : null}
-            </>
-          )}
-
-          {section === "characters" && (
-            <>
-              <h3>人物表</h3>
-              <p className="muted">领衔主演与人物弧光；完整三视图与锚点在画布角色列。</p>
-              {editing && (
-                <label className="muted" style={{ fontSize: 12 }}>人物名单（一行一人，保存后同步人物卡姓名）
-                  <textarea rows={4} style={{ marginTop: 6 }} value={draft.characters}
-                    onChange={(e) => setDraft({ ...draft, characters: e.target.value })} />
-                </label>
-              )}
-              <div className="char-grid">
-                {characterCards.map((c) => (
-                  <div key={c.name} className="char-card">
-                    <Avatar name={c.name} size="lg" />
-                    <h4>{c.name} <span className="tag plain">{c.role}</span></h4>
-                    <p>{c.profile}</p>
-                    {c.arc && <p><span className="gold">弧光：</span>{c.arc}</p>}
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          {section === "hooks" && (
-            <>
-              <h3>爽点表 · 节奏曲线</h3>
-              <p className="muted">每集爽点强度（0–100），间隔不超过 3 集必有高点；曲线按集分布。</p>
-              {editing && (
-                <label className="muted" style={{ fontSize: 12 }}>爽点清单（一行一条）
-                  <textarea rows={6} style={{ marginTop: 6 }} value={draft.hooks}
-                    onChange={(e) => setDraft({ ...draft, hooks: e.target.value })} />
-                </label>
-              )}
-              <div className="curve-box">
-                <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto" }} role="img" aria-label="爽点节奏曲线">
-                  {[25, 50, 75, 100].map((v) => {
-                    const y = H - 30 - (v / 100) * (H - 70);
-                    return (
-                      <g key={v}>
-                        <line x1={PAD} x2={W - PAD} y1={y} y2={y} stroke="#2b2f3a" strokeDasharray="3 5" />
-                        <text x={6} y={y + 4} fill="#6e6a60" fontSize="11">{v}</text>
-                      </g>
-                    );
-                  })}
-                  {area && <polygon points={area} fill="rgba(216,178,94,.14)" />}
-                  {line && <polyline points={line} fill="none" stroke="#d8b25e" strokeWidth="2.5" />}
-                  {pts.map((p, i) => (
-                    <g key={i}>
-                      <circle cx={p[0]} cy={p[1]} r={curve[i].intensity >= 90 ? 5 : 3.5}
-                        fill={curve[i].intensity >= 90 ? "#d8b25e" : "#a8894a"} />
-                      {(i % Math.ceil(maxEp / 12) === 0 || i === pts.length - 1) && (
-                        <text x={p[0]} y={H - 10} fill="#9b968a" fontSize="11" textAnchor="middle">
-                          {curve[i].episode}
-                        </text>
-                      )}
-                    </g>
-                  ))}
-                </svg>
-                <div className="mock-note">横轴为集号，纵轴为爽点强度；金色大点为 ≥90 的爆点集。</div>
-              </div>
-              <div className="field-group">
-                {curve.slice(0, 24).map((c) => (
-                  <div key={c.episode} className="field-row">
-                    <span className="fk">第 {c.episode} 集</span>
-                    <span className="fv">{c.label}</span>
-                    <span className="gold">{c.intensity}</span>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          {section === "episodes" && (
-            <>
-              <h3>分集梗概</h3>
-              <p className="muted">每集标题、梗概、钩子与悬念；点分集页卡片可进对应集画布。</p>
-              <div className="ep-grid" style={{ padding: "18px 0 0" }}>
-                {contents.map((c) => (
-                  <article key={c.index} className="ep-card" style={{ cursor: "default" }}>
-                    <span className="ep-no">EP {String(c.index).padStart(2, "0")} · 爽点 {c.intensity}</span>
-                    <h4>{c.title}</h4>
-                    <p>{c.synopsis}</p>
-                    <div className="hook-line">钩子：{c.hook}<br />悬念：{c.suspense}</div>
-                  </article>
-                ))}
-              </div>
-            </>
-          )}
-
-          {section === "assets" && (
-            <>
-              <h3>资产清单</h3>
-              <p className="muted">角色 / 场景 / 道具资产墙（渐变缩略占位，锚点图生成后替换）。</p>
-              {editing && (
-                <label className="muted" style={{ fontSize: 12 }}>资产清单（一行一条）
-                  <textarea rows={4} style={{ marginTop: 6 }} value={draft.assetList}
-                    onChange={(e) => setDraft({ ...draft, assetList: e.target.value })} />
-                </label>
-              )}
-              <div className="asset-wall">
-                {assetCards.map((a) => (
-                  <div key={`${a.kind}-${a.name}`} className="asset-tile">
-                    <div className="thumb" style={{ background: coverGradient(coverForGenre(project.meta.genre, a.name)) }}>
-                      {a.name.slice(0, 1)}
-                    </div>
-                    <div className="cap">
-                      <span className="tag plain">{a.kind}</span> <b>{a.name}</b>
-                      <p>{a.detail}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              {!editing && Array.isArray(d.assetList) && (
-                <div className="field-group">
-                  <h5>清单条目</h5>
-                  {(d.assetList as string[]).map((s) => (
-                    <div key={s} className="field-row"><span className="fv">{s}</span></div>
-                  ))}
-                </div>
-              )}
-              <div className="mock-note" style={{ marginTop: 14 }}>封面配色：{pal.label} · 资产缩略为占位，真实锚点图走 BYOK 图像供应商生成。</div>
-            </>
-          )}
         </div>
+        {!outline && <p className="warn">本项目没有大纲节点，五件套为空；新建项目会自动生成 Mock 初稿。</p>}
+
+        {/* 01 改编说明 */}
+        <article id="pitch-adaptation" className="pitch-chapter">
+          {chapterHead(PITCH_SECTIONS[0])}
+          {editing === "adaptation"
+            ? <textarea rows={7} value={draft} onChange={(e) => setDraft(e.target.value)} />
+            : <blockquote className="pitch-quote">{String(d.adaptation ?? "改编说明见画布大纲节点。")}</blockquote>}
+          <div className="pitch-two-col">
+            <div className="pitch-mini"><h5>保留</h5>
+              <p>原著主线与标志性场景；{characterCards.map((c) => c.name).join("、")} 的人物关系与核心冲突；每集钩子—悬念结构。</p></div>
+            <div className="pitch-mini"><h5>压缩 / 合并</h5>
+              <p>支线人物合并到主要角色身上；过场情节压缩为单集节拍；爽点间隔压到 3 集以内，长铺垫改为冷开场兑现。</p></div>
+          </div>
+          {(d.hook || d.suspense) ? (
+            <div className="field-group"><h5>第 1 集钩子与悬念</h5>
+              <div className="field-row"><span className="fk">冷开场钩子</span><span className="fv">{String(d.hook ?? "")}</span></div>
+              <div className="field-row"><span className="fk">结尾悬念</span><span className="fv">{String(d.suspense ?? "")}</span></div>
+            </div>
+          ) : null}
+          {editing === "adaptation" && (
+            <div className="btn-row"><button className="primary" disabled={!!busy || offline}
+              onClick={() => void saveEdit("adaptation")}>保存改编说明</button></div>
+          )}
+          {regenBlock(PITCH_SECTIONS[0])}
+        </article>
+
+        {/* 02 人物表 */}
+        <article id="pitch-characters" className="pitch-chapter">
+          {chapterHead(PITCH_SECTIONS[1])}
+          {editing === "characters" && (
+            <>
+              <label className="muted" style={{ fontSize: 12 }}>人物名单（一行一人，保存后同步人物卡姓名）
+                <textarea rows={4} style={{ marginTop: 6 }} value={draft} onChange={(e) => setDraft(e.target.value)} />
+              </label>
+              <div className="btn-row"><button className="primary" disabled={!!busy || offline}
+                onClick={() => void saveEdit("characters")}>保存人物表</button></div>
+            </>
+          )}
+          <div className="char-grid">
+            {characterCards.map((c) => (
+              <div key={c.name} className="char-card pitch-char">
+                <div className="three-view" style={{ background: coverGradient(coverForGenre(project.meta.genre, c.name)), borderRadius: 10, overflow: "hidden" }}>
+                  {["正面", "侧面", "背面"].map((v, i) => (
+                    <div key={v} className="cell" style={{ background: `linear-gradient(180deg, transparent, rgba(0,0,0,${0.12 + i * 0.14}))` }}>
+                      <div className="face">{c.name.slice(0, 1)}</div>
+                      <div className="view-name">{v}</div>
+                    </div>
+                  ))}
+                </div>
+                <h4>{c.name} <span className="tag plain">{c.role}</span></h4>
+                <p>{c.profile}</p>
+                {c.arc && <p><span className="gold">弧光：</span>{c.arc}</p>}
+              </div>
+            ))}
+          </div>
+          {rels.length > 0 && (
+            <div className="field-group"><h5>人物关系图</h5>
+              <div className="pitch-rel">
+                <div className="pitch-rel-hero"><Avatar name={characterCards[0].name} size="lg" /><b>{characterCards[0].name}</b>
+                  <span className="muted">{characterCards[0].role}</span></div>
+                <div className="pitch-rel-lines">
+                  {rels.map((r) => (
+                    <div key={r.to} className="pitch-rel-row">
+                      <span className="pitch-rel-line" /><span className="tag plain">{r.label}</span>
+                      <span className="pitch-rel-line" />
+                      <Avatar name={r.to} /><b>{r.to}</b>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+          {regenBlock(PITCH_SECTIONS[1])}
+        </article>
+
+        {/* 03 爽点表 */}
+        <article id="pitch-hooks" className="pitch-chapter">
+          {chapterHead(PITCH_SECTIONS[2])}
+          {editing === "hooks" && (
+            <>
+              <label className="muted" style={{ fontSize: 12 }}>爽点清单（一行一条）
+                <textarea rows={6} style={{ marginTop: 6 }} value={draft} onChange={(e) => setDraft(e.target.value)} />
+              </label>
+              <div className="btn-row"><button className="primary" disabled={!!busy || offline}
+                onClick={() => void saveEdit("hooks")}>保存爽点表</button></div>
+            </>
+          )}
+          <div className="curve-box">
+            <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto" }} role="img" aria-label="爽点节奏曲线">
+              {[25, 50, 75, 100].map((v) => {
+                const y = H - 34 - (v / 100) * (H - 80);
+                return (
+                  <g key={v}>
+                    <line x1={PAD} x2={W - PAD} y1={y} y2={y} stroke="#2b2f3a" strokeDasharray="3 5" />
+                    <text x={6} y={y + 4} fill="#6e6a60" fontSize="11">{v}</text>
+                  </g>
+                );
+              })}
+              {area && <polygon points={area} fill="rgba(216,178,94,.14)" />}
+              {line && <polyline points={line} fill="none" stroke="#d8b25e" strokeWidth="2.5" />}
+              {pts.map((p, i) => (
+                <g key={i}>
+                  <circle cx={p[0]} cy={p[1]} r={curve[i].intensity >= 90 ? 5.5 : 3.5}
+                    fill={curve[i].intensity >= 90 ? "#d8b25e" : "#a8894a"} />
+                  {curve[i].intensity >= 90 && (
+                    <text x={p[0]} y={p[1] - 12} fill="#d8b25e" fontSize="11" textAnchor="middle">
+                      爆点·第{curve[i].episode}集
+                    </text>
+                  )}
+                  {(i % Math.ceil(maxEp / 12) === 0 || i === pts.length - 1) && (
+                    <text x={p[0]} y={H - 12} fill="#9b968a" fontSize="11" textAnchor="middle">{curve[i].episode}</text>
+                  )}
+                </g>
+              ))}
+            </svg>
+            <div className="mock-note">横轴集号，纵轴爽点强度；金色大点为 ≥90 爆点集，间隔压在 3 集以内必有高点。</div>
+          </div>
+          <div className="field-group">
+            {curve.slice(0, 24).map((c) => (
+              <div key={c.episode} className="field-row">
+                <span className="fk">第 {c.episode} 集</span>
+                <span className="fv">{c.label}</span>
+                <span className={c.intensity >= 90 ? "gold" : c.intensity < 70 ? "warn" : "muted"}>{c.intensity}</span>
+              </div>
+            ))}
+          </div>
+          {regenBlock(PITCH_SECTIONS[2])}
+        </article>
+
+        {/* 04 分集梗概 */}
+        <article id="pitch-episodes" className="pitch-chapter">
+          {chapterHead(PITCH_SECTIONS[3])}
+          {editing === "episodes" && (
+            <>
+              <label className="muted" style={{ fontSize: 12 }}>第 1 集梗概
+                <textarea rows={4} style={{ marginTop: 6 }} value={draft} onChange={(e) => setDraft(e.target.value)} />
+              </label>
+              <div className="btn-row"><button className="primary" disabled={!!busy || offline}
+                onClick={() => void saveEdit("episodes")}>保存分集梗概</button></div>
+            </>
+          )}
+          <div className="ep-grid" style={{ padding: "18px 0 0" }}>
+            {contents.map((c) => {
+              const ep = episodes.find((e) => e.index === c.index);
+              return (
+                <article key={c.index} className="ep-card" onClick={() => onCanvas(ep)}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span className="ep-no">EP {String(c.index).padStart(2, "0")}</span>
+                    <span className={`tag ${c.intensity >= 90 ? "" : "plain"}`}>爽点 {c.intensity}</span>
+                  </div>
+                  <h4>{c.title}</h4>
+                  <p>{c.synopsis}</p>
+                  <div className="hook-line">钩子：{c.hook}<br />悬念：{c.suspense}</div>
+                  <div className="mock-note" style={{ marginTop: 8 }}>点卡进本集画布 →</div>
+                </article>
+              );
+            })}
+          </div>
+          {regenBlock(PITCH_SECTIONS[3])}
+        </article>
+
+        {/* 05 资产清单 */}
+        <article id="pitch-assets" className="pitch-chapter">
+          {chapterHead(PITCH_SECTIONS[4])}
+          {editing === "assets" && (
+            <>
+              <label className="muted" style={{ fontSize: 12 }}>资产清单（一行一条）
+                <textarea rows={4} style={{ marginTop: 6 }} value={draft} onChange={(e) => setDraft(e.target.value)} />
+              </label>
+              <div className="btn-row"><button className="primary" disabled={!!busy || offline}
+                onClick={() => void saveEdit("assets")}>保存资产清单</button></div>
+            </>
+          )}
+          <div className="asset-wall">
+            {shares.map((a) => (
+              <div key={`${a.kind}-${a.name}`} className="asset-tile">
+                <div className="thumb" style={{ background: coverGradient(coverForGenre(project.meta.genre, a.name)) }}>
+                  {a.name.slice(0, 1)}
+                </div>
+                <div className="cap">
+                  <span className="tag plain">{a.kind}</span> <b>{a.name}</b>
+                  <p>{a.detail}</p>
+                  <div className="pitch-share">
+                    <div className="progress-track" style={{ flex: 1, marginTop: 0 }}>
+                      <div className="progress-fill" style={{ width: `${a.share}%` }} />
+                    </div>
+                    <span className="gold">{a.share}%</span>
+                  </div>
+                  <div className="mock-note">资产预算占比 · 预估 ¥{a.estCost.toFixed(2)}（示意价）</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          {!editing && Array.isArray(d.assetList) && (
+            <div className="field-group"><h5>清单条目</h5>
+              {(d.assetList as string[]).map((s) => (
+                <div key={s} className="field-row"><span className="fv">{s}</span></div>
+              ))}
+            </div>
+          )}
+          <div className="mock-note" style={{ marginTop: 14 }}>
+            封面配色：{pal.label} · 资产缩略为占位，真实锚点图走 BYOK 图像供应商生成；成本占比按角色/场景/道具权重估算。
+          </div>
+          {regenBlock(PITCH_SECTIONS[4])}
+        </article>
+
+        {/* 风险与对标 */}
+        <article id="pitch-risk" className="pitch-chapter">
+          <div className="pitch-chapter-head">
+            <div>
+              <div className="pitch-no">评审前置</div>
+              <h3>风险与对标</h3>
+              <p className="pitch-decides">先看风险再拍板；对标为同题材爆款常见区间示意，非平台官方数据</p>
+            </div>
+          </div>
+          <div className="pitch-two-col">
+            <div>
+              {risks.map((r) => (
+                <div key={r.title} className={`pitch-risk ${r.level}`}>
+                  <b>{r.level === "warn" ? "⚠ " : "ℹ "}{r.title}</b>
+                  <p>{r.body}</p>
+                </div>
+              ))}
+            </div>
+            <div>
+              {bench.map((b) => (
+                <div key={b.label} className="field-row">
+                  <span className="fk">{b.label}</span>
+                  <span className="fv">本剧 {b.mine} · 参照 {b.reference}</span>
+                  <span className="gold">{b.verdict}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </article>
+
+        {/* 拍板区 */}
+        <article id="pitch-lock" className="pitch-chapter pitch-lock">
+          <div className="pitch-chapter-head">
+            <div>
+              <div className="pitch-no">决策</div>
+              <h3>骨架拍板{pitchVersion > 0 ? ` · 当前 v${pitchVersion}` : ""}</h3>
+              <p className="pitch-decides">五件逐件确认、质量门、风险已阅后锁定版本；锁定后改动生成新版本并标影响，拍板前不花生成钱</p>
+            </div>
+            {pitchVersion > 0 && <span className="tag">v{pitchVersion}{lockedAt ? ` · ${new Date(lockedAt).toLocaleString()}` : ""}</span>}
+          </div>
+          <div className="pitch-checklist">
+            {PITCH_SECTIONS.map((s) => (
+              <label key={s.id} className="pitch-check">
+                <input type="checkbox" checked={confirmed.has(s.id)} disabled={!!busy || offline || !outline}
+                  onChange={(e) => void onToggleConfirm(s.id, e.target.checked)} />
+                <span>{s.no} {s.label}</span>
+                <span className={confirmed.has(s.id) ? "ok" : "muted"}>{confirmed.has(s.id) ? "已确认" : "待确认"}</span>
+              </label>
+            ))}
+            <div className="pitch-check static">
+              <span>{gateResults.length ? (gatesPassedCount === gateResults.length ? "✓" : "⚠") : "·"}</span>
+              <span>质量门</span>
+              <span className="muted">{gateResults.length
+                ? `${gatesPassedCount}/${gateResults.length} 通过（服务端校验结果）`
+                : "尚未跑质量门，可在画布页运行"}</span>
+            </div>
+            <label className="pitch-check">
+              <input type="checkbox" checked={riskRead} onChange={(e) => setRiskRead(e.target.checked)} />
+              <span>风险已阅</span>
+              <span className={riskRead ? "ok" : "muted"}>{riskRead ? "已阅" : "待确认"}</span>
+            </label>
+          </div>
+          {impact.staleNodes.length > 0 && (
+            <div className="pitch-risk warn">
+              <b>改动影响</b>
+              <p>已过期节点 {impact.staleNodes.length} 个（{impact.staleNodes.slice(0, 6).map((n) => n.title).join("、")}
+                {impact.staleNodes.length > 6 ? "…" : ""}）
+                {impact.affectedEpisodes.length ? `；受影响集：第 ${impact.affectedEpisodes.join("、")} 集` : ""}
+                ；重跑预估 ¥{impact.rerunEstimate.toFixed(2)}（示意价，只重跑受影响批）。</p>
+            </div>
+          )}
+          <div className="btn-row" style={{ marginTop: 18 }}>
+            <button className="primary pitch-lock-btn" disabled={!!busy || offline || !outline || !allConfirmed || !riskRead}
+              onClick={() => void onLock()}>
+              {pitchVersion > 0 ? `重新拍板 · 锁定 v${pitchVersion + 1}` : "骨架拍板 · 锁定 v1"}
+            </button>
+            <button disabled={!!busy || offline || !outline}
+              onClick={() => void onLoadVersions().then(setVersions)}>
+              {versions ? "刷新版本历史" : "查看版本历史"}
+            </button>
+            {!allConfirmed && <span className="muted">还差 {5 - confirmed.size} 件未确认</span>}
+            {allConfirmed && !riskRead && <span className="muted">请先勾「风险已阅」</span>}
+          </div>
+          {versions && (
+            <div className="field-group"><h5>大纲节点版本历史（局部重生成 / 回退记录）</h5>
+              {versions.length === 0 && <div className="muted">暂无版本记录，局部重生成并用新版后在此回退。</div>}
+              {[...versions].reverse().map((v) => (
+                <div key={v.id} className="field-row">
+                  <span className="fk">{new Date(v.at).toLocaleString()}</span>
+                  <span className="fv">{v.source === "rollback" ? "回退" : "重生成"} · {v.scope}
+                    {v.instruction ? ` · 意见「${v.instruction}」` : ""} · ¥{v.cost.toFixed(2)}</span>
+                  <button disabled={!!busy || offline} onClick={() => void onRollback(v.id).then(() => onLoadVersions().then(setVersions))}>
+                    回退到此版之前
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <SourceTagList tags={collectSourceTags(withDefaultSourceTags(project as never))} title="全剧来源标注（stated 附原文证据）" />
+          <div className="mock-note" style={{ marginTop: 14 }}>
+            五件套为 Mock 初稿；真实拆解接 LLM 后同流程执行。锁定后小改只影响相关集，大改触发重新拍板；已成片集不受影响。
+          </div>
+        </article>
       </div>
     </section>
   );
@@ -1630,7 +2107,9 @@ const FIELD_LABEL: Record<string, string> = {
   resolution: "分辨率", tracks: "时间线轨道", checks: "QC 检查项",
   prompt: "生成提示", segmentId: "对应分镜段", mock: "Mock 占位", demoCase: "演示案例",
 };
-const HIDDEN_FIELDS = new Set(["episodeContents", "hookCurve", "characterCards", "assetCards"]);
+const HIDDEN_FIELDS = new Set(["episodeContents", "hookCurve", "characterCards", "assetCards",
+  "sourceTags", "placements", "extras", "readFrom", "sceneName", "pitchConfirmed",
+  "pitchVersion", "pitchLockedAt", "pitchNotes"]);
 
 function formatValue(v: unknown): string {
   if (v === null || v === undefined) return "—";
@@ -1658,7 +2137,8 @@ function formatValue(v: unknown): string {
 }
 
 function Inspector({ project, selected, selectedEdge, compiled, busy, offline, genProviderId,
-  onGenerate, onBumpAnchor, onDeleteNode, onDeleteEdge, onActivateTake, onJump }: {
+  onGenerate, onBumpAnchor, onDeleteNode, onDeleteEdge, onActivateTake, onJump,
+  onSaveStaging, onRecognizeStaging }: {
   project: SanitizedProject;
   selected: CanvasNode | null;
   selectedEdge: SanitizedProject["edges"][number] | null;
@@ -1667,6 +2147,8 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
   onGenerate: (n: CanvasNode) => void; onBumpAnchor: () => void;
   onDeleteNode: (id: string) => void; onDeleteEdge: (id: string) => void;
   onActivateTake: (takeId: string) => void; onJump: (id: string) => void;
+  onSaveStaging: (data: StagingData) => Promise<void>;
+  onRecognizeStaging: () => Promise<void>;
 }) {
   if (selectedEdge && !selected) {
     const src = project.nodes.find((n) => n.id === selectedEdge.source);
@@ -1769,6 +2251,16 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
         )}
       </div>
 
+      {selected.type === "staging" && (
+        <StagingEditor
+          staging={normalizeStagingData(selected.data,
+            project.nodes.find((n) => n.type === "scene")?.title.replace(/[（(].*?[）)]/g, ""))}
+          busy={!!busy || offline}
+          onSave={onSaveStaging}
+          onRecognize={onRecognizeStaging}
+        />
+      )}
+      <SourceTagList tags={sourceTagsOf(withDefaultSourceTags(project as never).nodes.find((n) => n.id === selected.id) ?? selected)} />
       {upstream.length > 0 && (
         <div className="field-group">
           <h5>上游引用（点卡跳转）</h5>
@@ -1808,7 +2300,8 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
           <h5>本节点质量门</h5>
           {selected.gateResults.map((g, i) => (
             <div key={i} className={`gate-line ${g.passed ? "ok" : "err"}`}>
-              {g.passed ? "✓" : "✗"} [{g.stage}] {g.message}
+              {g.passed ? "✓" : "✗"} {g.no ? `${g.no} ` : ""}[{g.stage}] {g.name ? `${g.name}：` : ""}{g.message}
+              {!g.passed && g.fix ? <span className="muted">（修复：{g.fix}）</span> : null}
             </div>
           ))}
         </div>

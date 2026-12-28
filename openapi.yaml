@@ -21,6 +21,7 @@ tags:
   - { name: tasks, description: 任务 }
   - { name: ledger, description: 账本 }
   - { name: providers, description: 供应商配置 }
+  - { name: engine, description: 配置中心与执行引擎 }
 paths:
   /api/health:
     get:
@@ -731,6 +732,151 @@ paths:
             text/plain:
               schema: { type: string }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/provider-templates:
+    get:
+      tags: [engine]
+      summary: 预置供应商模板（渠道/baseUrl/模型/单价/拿Key入口）
+      operationId: listProviderTemplates
+      responses: { '200': { description: 模板数组, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+  /api/provider-instances:
+    get:
+      tags: [engine]
+      summary: 供应商实例列表（脱敏 hasKey，含内置 mock）
+      operationId: listProviderInstances
+      responses: { '200': { description: 实例数组, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+    post:
+      tags: [engine]
+      summary: 从模板建实例（五层配置，Key只存服务端）
+      operationId: createProviderInstance
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/InstanceInput' } } } }
+      responses: { '201': { description: 已创建实例（脱敏）, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+  /api/provider-instances/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [engine]
+      summary: 实例详情（脱敏）
+      operationId: getProviderInstance
+      responses: { '200': { description: 实例, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+    put:
+      tags: [engine]
+      summary: 更新实例（apiKey空=保留，clearKey清除）
+      operationId: updateProviderInstance
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/InstanceInput' } } } }
+      responses: { '200': { description: 更新后实例, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+    delete:
+      tags: [engine]
+      summary: 删除实例（含Key，路由引用清理）
+      operationId: deleteProviderInstance
+      responses: { '200': { description: 删除结果, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+  /api/provider-instances/{id}/test:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [engine]
+      summary: 连通性测试（真实最小请求验Key）
+      operationId: testProviderInstance
+      requestBody: { content: { application/json: { schema: { type: object, properties: { skipGenerate: { type: boolean } } } } } }
+      responses: { '200': { description: 测试结果, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+  /api/provider-instances/{id}/models:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [engine]
+      summary: 拉取供应商模型清单
+      operationId: listInstanceModels
+      responses: { '200': { description: 模型清单, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+  /api/routing:
+    get:
+      tags: [engine]
+      summary: 用途路由（text/image/video/voice主+备用+策略）
+      operationId: getRouting
+      responses: { '200': { description: 路由配置, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+    put:
+      tags: [engine]
+      summary: 更新用途路由（校验实例用途匹配）
+      operationId: setRouting
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses: { '200': { description: 路由配置, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+  /api/usage:
+    get:
+      tags: [engine]
+      summary: 用量聚合（按实例/模型/项目/用途，预估vs实际）
+      operationId: getUsage
+      parameters:
+        - { name: projectId, in: query, schema: { type: string } }
+        - { name: instanceId, in: query, schema: { type: string } }
+      responses: { '200': { description: 用量报告, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+  /api/prompt-templates:
+    get:
+      tags: [engine]
+      summary: 阶段提示词模板列表
+      operationId: listPromptTemplates
+      responses: { '200': { description: 模板数组, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+    put:
+      tags: [engine]
+      summary: 编辑/恢复阶段提示词模板
+      operationId: setPromptTemplate
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [stage], properties: { stage: { type: string }, template: { type: [string, 'null'] } } } } } }
+      responses: { '200': { description: 模板数组, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+  /api/engine/queue:
+    get:
+      tags: [engine]
+      summary: 引擎配置与队列状态
+      operationId: getEngineQueue
+      responses: { '200': { description: 配置与队列, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+    put:
+      tags: [engine]
+      summary: 更新引擎配置（全局并发/超时/重试）
+      operationId: setEngineQueue
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses: { '200': { description: 配置与队列, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+  /api/projects/{id}/execute:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [engine]
+      summary: 阶段执行或全流程 pipeline
+      operationId: executeStage
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { stage: { type: string, enum: [outline, character, art, script, staging, storyboard, anchor, video, voice, editor, qc] }, pipeline: { type: boolean }, stages: { type: array, items: { type: string } }, episodeIndex: { type: integer }, wait: { type: boolean } } } } } }
+      responses: { '200': { description: 阶段结果, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+
+  /api/projects/{id}/staging:
+    get:
+      tags: [staging]
+      summary: 读开场站位（认图物件/俯视坐标/走位句）
+      operationId: getStaging
+      parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' } }
+    put:
+      tags: [staging]
+      summary: 保存拖拽站位，服务端程序生成走位句并标下游过期
+      operationId: saveStaging
+      parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [placements]
+              properties:
+                placements: { type: array, items: { type: object } }
+                extras: { type: object, properties: { count: { type: integer, minimum: 0 }, where: { type: string } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' } }
+  /api/projects/{id}/staging/recognize:
+    post:
+      tags: [staging]
+      summary: 认图（mock 示例识别/真实多模态须传 imageUrl）
+      operationId: recognizeStaging
+      parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                imageUrl: { type: string }
+                providerId: { type: string }
+                model: { type: string }
+      responses: { '200': { $ref: '#/components/responses/Ok' } }
+
 components:
   parameters:
     ProjectId:
@@ -825,6 +971,30 @@ components:
                   provider: { oneOf: [{ $ref: '#/components/schemas/SanitizedProvider' }, { type: 'null' }] }
                   providers: { type: array, items: { $ref: '#/components/schemas/SanitizedProvider' } }
   schemas:
+
+    InstanceInput:
+      type: object
+      properties:
+        id: { type: string }
+        templateId: { type: string }
+        name: { type: string }
+        channel: { type: string }
+        group: { type: string }
+        apiKey: { type: string, description: 只存服务端，响应不回显 }
+        clearKey: { type: boolean }
+        baseUrl: { type: string }
+        model: { type: string }
+        purposes: { type: array, items: { type: string, enum: [text, image, video, voice] } }
+        script: { type: string }
+        enabled: { type: boolean }
+        unitPriceOverride: { type: [number, 'null'] }
+        concurrency: { type: integer }
+        ratePerMinute: { type: integer }
+
+    DataEnvelope:
+      type: object
+      properties:
+        data: {}
     ErrorResponse:
       type: object
       required: [error]

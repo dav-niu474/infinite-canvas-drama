@@ -20,10 +20,23 @@ export function compileSegment(p: Project, seg: CanvasNode, protocol: "seedance"
   const blockingNode = blocking ? p.nodes.find((n) => n.id === blocking.source) : undefined;
   const refText = refs.map((r, i) => `@图${i + 1}=${r.label}`).join("，");
   const shotText = shots.map((s, i) => `切${i + 1}（${s.duration}s）：${s.frame}`).join("；");
+  // 台词逐字进提示词（节拍认领对账）：Seedance 用 {}、H3 用 <d>[Chinese]…</d>
+  const scriptNode = p.nodes.find((n) => n.type === "script");
+  const beats = (scriptNode?.data.beats as { kind: string; text: string; speaker?: string }[]) ?? [];
+  const range = seg.data.beatRange as [number, number] | undefined;
+  const lines = range
+    ? beats.slice(range[0], range[1] + 1).filter((b) => b.kind !== "action")
+    : [];
+  const dialogueText = lines.length
+    ? protocol === "seedance"
+      ? `台词：${lines.map((l) => `{${l.text}}`).join(" ")}`
+      : `台词：${lines.map((l) => `<d>[Chinese]${l.text}</d>`).join(" ")}`
+    : "";
   const common = [
     refText && `参考素材：${refText}`,
     blockingNode && `开场站位：${String(blockingNode.data.blockingSentence ?? "")}`,
     shotText,
+    dialogueText,
     seg.data.soundscape && `声景：${String(seg.data.soundscape)}`,
     seg.data.music && `配乐：${String(seg.data.music)}`,
     `画幅 ${p.meta.aspect}，${p.meta.style}，人物面孔与参考图保持一致`,

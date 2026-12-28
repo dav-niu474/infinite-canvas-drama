@@ -2,6 +2,7 @@ import type {
   CanvasEdge, CanvasNode, Episode, LaneId, NodeType, Project, ProviderConfig,
 } from "./types";
 import { uid } from "./types";
+import { withDefaultSourceTags } from "./source-tags";
 
 /**
  * 展示层纯函数与内容生成器（无外部图片依赖、无随机不确定性）：
@@ -594,7 +595,7 @@ export function buildSkeletonProject(input: SkeletonInput): Project {
     nodeIds: c.index === 1 ? nodes.map((n) => n.id) : sharedIds,
   }));
 
-  return {
+  return withDefaultSourceTags({
     id: input.id ?? uid("project"),
     title: `《${stripTitle(input.title)}》`,
     meta: {
@@ -612,7 +613,7 @@ export function buildSkeletonProject(input: SkeletonInput): Project {
     quotes: [], ledger: [],
     providers: structuredClone(DEFAULT_PROVIDERS),
     revision: 1,
-  };
+  });
 }
 
 /* ---------------- 演示案例《长安夜行人》 ---------------- */
@@ -676,3 +677,140 @@ export const GUIDE_STEPS: GuideStep[] = [
   { id: "qc", title: "剪辑 QC", desc: "素材齐后跑剪辑与 QC 节点：多轨时间线合成、一致性抽帧、字幕对齐、黑帧检查（Mock 合成）。", action: "跑剪辑与 QC" },
   { id: "export", title: "成片导出", desc: "导出项目包 JSON 与字幕 SRT，勾上「成片复核」确认门，第 1 集标记完成。至此一条完整流水线走通。", action: "导出并完成" },
 ];
+
+/* ---------------- 企划案（Series Bible）纯函数 ---------------- */
+
+export type PitchSectionId = "adaptation" | "characters" | "hooks" | "episodes" | "assets";
+export interface PitchSection {
+  id: PitchSectionId; no: string; label: string; decides: string; scope: string;
+}
+export const PITCH_SECTIONS: PitchSection[] = [
+  { id: "adaptation", no: "01", label: "改编说明", decides: "决定这部剧为什么这么改、主线留什么支线砍什么", scope: "outline.adaptation" },
+  { id: "characters", no: "02", label: "人物表", decides: "决定谁撑得起这部剧，锚点与音色从这里长", scope: "outline.characters" },
+  { id: "hooks", no: "03", label: "爽点表", decides: "决定观众为什么追，爽点间隔与爆点集排布", scope: "outline.shuangdian" },
+  { id: "episodes", no: "04", label: "分集梗概", decides: "决定每一集凭什么被点开，钩子与悬念落点", scope: "outline.episodeSynopsis" },
+  { id: "assets", no: "05", label: "资产清单", decides: "决定要花多少钱锁哪些资产保一致性", scope: "outline.assetList" },
+];
+
+export interface SellingPoint { title: string; body: string }
+/** 卖点三卡：题材红利 / 爽点机制 / 视觉风格，按题材生成（Mock 初稿口径） */
+export function sellingPoints(input: {
+  title: string; genre: string; episodes: number; episodeSeconds: number; style?: string;
+  contents?: EpisodeContent[];
+}): SellingPoint[] {
+  const g = input.genre || "短剧";
+  const peaks = (input.contents ?? []).filter((c) => c.intensity >= 90).length;
+  const avg = input.contents?.length
+    ? Math.round(input.contents.reduce((s, c) => s + c.intensity, 0) / input.contents.length) : 0;
+  return [
+    { title: "题材红利", body: `${g}是当前短剧投放的主力赛道，《${stripTitle(input.title)}》用强钩子冷开场切入，${input.episodes} 集体量适合整季追更与切片分发。` },
+    { title: "爽点机制", body: avg
+      ? `全剧平均爽点强度 ${avg}，≥90 的爆点集 ${peaks} 集，间隔压在 3 集以内，每集结尾留悬念逼点下一集。`
+      : `每集冷开场兑现钩子、结尾留悬念，爽点间隔压在 3 集以内。` },
+    { title: "视觉风格", body: `${input.style || "写实电影感"}，角色锚点三视图锁定一致性，资产跨集复用，单集 ${input.episodeSeconds} 秒竖屏节奏。` },
+  ];
+}
+
+export interface RelationEdge { from: string; to: string; label: string }
+/** 人物关系：主角为中心，配角按定位生成关系标签 */
+export function relationshipEdges(leads: Lead[]): RelationEdge[] {
+  if (leads.length < 2) return [];
+  const hero = leads[0];
+  const labels = ["情感主线 · 并肩", "掌握旧事 · 关键证人", "对手 · 步步紧逼", "盟友 · 暗中相助"];
+  return leads.slice(1).map((l, i) => ({
+    from: hero.name, to: l.name,
+    label: /反派|对手|债主/.test(l.role) ? "对手 · 步步紧逼" : labels[Math.min(i, labels.length - 1)],
+  }));
+}
+
+export interface AssetShare { kind: string; name: string; detail: string; share: number; estCost: number }
+/** 资产成本占比：角色权重最高（锚点+三视图+音色），场景次之，道具最低；示意价估算 */
+export function assetCostShares(
+  cards: { kind: string; name: string; detail: string }[], budget: number,
+): AssetShare[] {
+  const weight = (k: string) => (k === "角色" ? 4 : k === "场景" ? 2.5 : 1.2);
+  const total = cards.reduce((s, c) => s + weight(c.kind), 0) || 1;
+  const assetBudget = Math.max(0, budget) * 0.35;
+  return cards.map((c) => {
+    const share = weight(c.kind) / total;
+    return { ...c, share: Math.round(share * 100), estCost: +(assetBudget * share).toFixed(2) };
+  }).sort((a, b) => b.share - a.share);
+}
+
+export interface PitchRisk { level: "warn" | "info"; title: string; body: string }
+/** 风险前置：弱钩子集 / 高成本资产 / 高难度镜头 / 同质化 / 预算偏紧 */
+export function pitchRisks(input: {
+  contents: EpisodeContent[]; assetShares: AssetShare[]; episodes: number; budget: number;
+}): PitchRisk[] {
+  const risks: PitchRisk[] = [];
+  const weak = input.contents.filter((c) => c.intensity < 70);
+  if (weak.length) risks.push({
+    level: "warn", title: `弱钩子集 ${weak.length} 集`,
+    body: `第 ${weak.slice(0, 6).map((c) => c.index).join("、")}${weak.length > 6 ? "…" : ""} 集爽点强度低于 70，建议局部重生成钩子或与相邻集并集。`,
+  });
+  const pricey = input.assetShares.filter((a) => a.share >= 30);
+  if (pricey.length) risks.push({
+    level: "warn", title: "资产成本集中",
+    body: `${pricey.map((a) => `${a.name}（约 ${a.share}%）`).join("、")} 占资产预算过高，锚点一旦返工全剧受影响，拍板前务必确认。`,
+  });
+  const hard = input.contents.filter((c) => /打斗|追逐|火|水|爆炸|多人|围|闯/.test(c.synopsis));
+  if (hard.length) risks.push({
+    level: "info", title: `高难度镜头约 ${hard.length} 集`,
+    body: `第 ${hard.slice(0, 5).map((c) => c.index).join("、")} 集含打斗/火水/多人同框，生成返工率偏高，报价时预留重拍系数。`,
+  });
+  if (input.episodes >= 40) risks.push({
+    level: "info", title: "同质化限额",
+    body: `${input.episodes} 集长剧注意平台同质化限额：每集钩子与画面构成需拉开差异，避免公式化批量感。`,
+  });
+  const perEp = input.episodes ? input.budget / input.episodes : 0;
+  if (perEp > 0 && perEp < 1) risks.push({
+    level: "warn", title: "单集预算偏紧",
+    body: `预算摊到每集约 ¥${perEp.toFixed(2)}，低于标准档单集成本，真实生成前需上调预算或降档位。`,
+  });
+  if (!risks.length) risks.push({ level: "info", title: "未见明显风险", body: "钩子强度、资产分布与预算均在健康区间，可进入拍板。" });
+  return risks;
+}
+
+export interface BenchmarkRow { label: string; mine: string; reference: string; verdict: string }
+/** 对标参照：同题材爆款常见区间（示意参照，非平台官方数据） */
+export function benchmarkRows(input: {
+  contents: EpisodeContent[]; episodes: number; episodeSeconds: number;
+}): BenchmarkRow[] {
+  const cs = input.contents;
+  const avg = cs.length ? Math.round(cs.reduce((s, c) => s + c.intensity, 0) / cs.length) : 0;
+  const peakIdx = cs.filter((c) => c.intensity >= 90).map((c) => c.index);
+  const gaps: number[] = [];
+  for (let i = 1; i < peakIdx.length; i++) gaps.push(peakIdx[i] - peakIdx[i - 1]);
+  const avgGap = gaps.length ? (gaps.reduce((s, x) => s + x, 0) / gaps.length).toFixed(1) : "—";
+  return [
+    { label: "总集数", mine: `${input.episodes} 集`, reference: "60–100 集为主流", verdict: input.episodes >= 40 ? "在主流区间" : "偏短，适合精品短季" },
+    { label: "单集时长", mine: `${input.episodeSeconds}s`, reference: "60–120s", verdict: input.episodeSeconds >= 60 && input.episodeSeconds <= 120 ? "在主流区间" : "偏离主流，确认投放规格" },
+    { label: "平均爽点强度", mine: String(avg), reference: "75–85", verdict: avg >= 75 ? "达标" : "偏弱，先补钩子" },
+    { label: "爆点集间隔", mine: gaps.length ? `平均 ${avgGap} 集` : "爆点不足", reference: "每 5–10 集一个大爆点", verdict: gaps.length && Number(avgGap) <= 10 ? "节奏健康" : "爆点排布待加密" },
+  ];
+}
+
+export interface PitchImpact {
+  staleNodes: { id: string; title: string; type: NodeType }[];
+  affectedEpisodes: number[]; rerunEstimate: number;
+}
+/** 改动影响：已过期节点 + 受影响集 + 重跑成本预估（示意价：视频 ¥0.25/s、配音 ¥0.003/字） */
+export function pitchImpact(p: Pick<Project, "nodes" | "episodes">): PitchImpact {
+  const stale = p.nodes.filter((n) => n.status === "stale");
+  const staleIds = new Set(stale.map((n) => n.id));
+  const affected = (p.episodes ?? [])
+    .filter((e) => e.status !== "completed" && e.nodeIds.some((id) => staleIds.has(id)))
+    .map((e) => e.index);
+  let est = 0;
+  for (const n of stale) {
+    if (n.type === "segment" || n.type === "video") est += Number(n.data.duration ?? 0) * 0.25;
+    else if (n.type === "voice") {
+      est += ((n.data.lines as { text: string }[]) ?? []).reduce((s, l) => s + l.text.length, 0) * 0.003;
+    } else if (["character", "scene", "prop", "image"].includes(n.type)) est += 0.15 * 4;
+  }
+  return {
+    staleNodes: stale.map((n) => ({ id: n.id, title: n.title, type: n.type })),
+    affectedEpisodes: affected,
+    rerunEstimate: +est.toFixed(2),
+  };
+}
