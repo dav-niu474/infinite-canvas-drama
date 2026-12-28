@@ -1,0 +1,1115 @@
+openapi: 3.1.0
+info:
+  title: infinite-canvas-drama API
+  version: 0.1.0
+  description: |
+    无限画布短剧台服务接口：项目/集/节点/连线/资产/确认门/质量门/报价/生成任务/take/账本/供应商/导入导出。
+    成功响应统一 {data} 包装（export 与 export/srt 为文件下载，返回裸内容）；
+    错误统一 {error:{code,message}}。执行类端点传 wait:true 等任务跑完，否则轮询任务接口。
+    详细说明见 API.md。当前无登录鉴权（单机/自托管定位），供应商 Key 只存服务端、响应脱敏 hasKey。
+servers:
+  - url: http://localhost:3000
+    description: 本地默认
+tags:
+  - { name: health, description: 健康检查 }
+  - { name: projects, description: 项目与导入导出 }
+  - { name: episodes, description: 集 }
+  - { name: nodes, description: 节点与 take }
+  - { name: edges, description: 连线 }
+  - { name: gates, description: 资产/确认门/质量门 }
+  - { name: generation, description: 报价与生成 }
+  - { name: tasks, description: 任务 }
+  - { name: ledger, description: 账本 }
+  - { name: providers, description: 供应商配置 }
+paths:
+  /api/health:
+    get:
+      tags: [health]
+      summary: 服务状态、项目数、按状态统计的任务数
+      operationId: getHealth
+      responses:
+        '200': { $ref: '#/components/responses/HealthOk' }
+  /api/projects:
+    get:
+      tags: [projects]
+      summary: 项目列表（脱敏）
+      operationId: listProjects
+      responses:
+        '200':
+          description: 项目数组
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/Project' } } } }
+    post:
+      tags: [projects]
+      summary: 建项目（空白骨架或完整项目导入，id 冲突换新 id）
+      operationId: createProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateProjectInput' }
+      responses:
+        '201': { $ref: '#/components/responses/ProjectCreated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/projects/import:
+    post:
+      tags: [projects]
+      summary: 导入项目包（export 原始包/裸 Project，id 冲突换新，包内 Key 剥离）
+      operationId: importProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: '{kind, project} 或 {data:{...}} 或裸 Project' }
+      responses:
+        '201': { $ref: '#/components/responses/ProjectCreated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/projects/{id}:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [projects]
+      summary: 项目详情（脱敏）
+      operationId: getProject
+      responses:
+        '200': { $ref: '#/components/responses/ProjectOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [projects]
+      summary: 改 title/meta（episodes 变化同步集列表）/novel
+      operationId: updateProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateProjectInput' }
+      responses:
+        '200': { $ref: '#/components/responses/ProjectOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [projects]
+      summary: 删项目（连带删其任务）
+      operationId: deleteProject
+      responses:
+        '200': { $ref: '#/components/responses/DeleteOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/episodes:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [episodes]
+      summary: 集列表（缺失时按 meta.episodes 补骨架）
+      operationId: listEpisodes
+      responses:
+        '200':
+          description: 集数组
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/Episode' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [episodes]
+      summary: 新增一集（index 已存在 409）
+      operationId: createEpisode
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateEpisodeInput' }
+      responses:
+        '201':
+          description: 新建的集
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/Episode' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/projects/{id}/episodes/{epId}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - name: epId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [episodes]
+      summary: 集详情（附本集 nodes）
+      operationId: getEpisode
+      responses:
+        '200':
+          description: 集 + nodes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    allOf:
+                      - { $ref: '#/components/schemas/Episode' }
+                      - type: object
+                        properties: { nodes: { type: array, items: { $ref: '#/components/schemas/CanvasNode' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [episodes]
+      summary: 改 title/status/synopsis/nodeIds
+      operationId: updateEpisode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateEpisodeInput' }
+      responses:
+        '200':
+          description: 更新后的集
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/Episode' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/nodes:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [nodes]
+      summary: 节点列表
+      operationId: listNodes
+      responses:
+        '200':
+          description: 节点数组
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/CanvasNode' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [nodes]
+      summary: 加节点（type 非法 400 invalid_node_type，id 已存在 409）
+      operationId: createNode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateNodeInput' }
+      responses:
+        '201': { $ref: '#/components/responses/NodeCreated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/projects/{id}/nodes/{nodeId}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { $ref: '#/components/parameters/NodeId' }
+    get:
+      tags: [nodes]
+      summary: 节点详情
+      operationId: getNode
+      responses:
+        '200': { $ref: '#/components/responses/NodeOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [nodes]
+      summary: 改节点（资产类 data/title 真变更触发下游 stale）
+      operationId: updateNode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateNodeInput' }
+      responses:
+        '200': { $ref: '#/components/responses/NodeOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [nodes]
+      summary: 删节点（连带连线与集内引用）
+      operationId: deleteNode
+      responses:
+        '200': { $ref: '#/components/responses/DeleteOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/nodes/{nodeId}/takes:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { $ref: '#/components/parameters/NodeId' }
+    get:
+      tags: [nodes]
+      summary: take 列表与当前启用下标
+      operationId: listTakes
+      responses:
+        '200':
+          description: takes + activeTakeIndex
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/TakesResponse' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/nodes/{nodeId}/takes/{takeId}/activate:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { $ref: '#/components/parameters/NodeId' }
+      - name: takeId
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [nodes]
+      summary: 把指定 take 设为当前启用版本
+      operationId: activateTake
+      responses:
+        '200':
+          description: 启用结果
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/ActivateTakeResult' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/edges:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [edges]
+      summary: 连线列表
+      operationId: listEdges
+      responses:
+        '200':
+          description: 连线数组
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/CanvasEdge' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [edges]
+      summary: 连线（同 source/target/role 重复连返回已有边）
+      operationId: createEdge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateEdgeInput' }
+      responses:
+        '201':
+          description: 连线
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/CanvasEdge' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [edges]
+      summary: 删连线（?edgeId=）
+      operationId: deleteEdge
+      parameters:
+        - name: edgeId
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/DeleteOk' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/assets:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [gates]
+      summary: 资产库（character/scene/prop + 版本/变体/take 信息）
+      operationId: listAssets
+      responses:
+        '200':
+          description: 资产数组
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/Asset' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/confirm-gates:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [gates]
+      summary: 确认门列表
+      operationId: listConfirmGates
+      responses:
+        '200':
+          description: 确认门数组
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/ConfirmGate' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [gates]
+      summary: 设置确认门 {gateId, approved}（approved 省略取反）
+      operationId: setConfirmGate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                gateId: { $ref: '#/components/schemas/ConfirmGateId' }
+                id: { $ref: '#/components/schemas/ConfirmGateId' }
+                approved: { type: boolean }
+      responses:
+        '200':
+          description: 更新后的全部门列表
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/ConfirmGate' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/gates:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [gates]
+      summary: 跑质量门（同 POST，写回各节点 gateResults）
+      operationId: getGates
+      responses:
+        '200': { $ref: '#/components/responses/GatesOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [gates]
+      summary: 跑质量门，结果写回各节点 gateResults
+      operationId: runGates
+      responses:
+        '200': { $ref: '#/components/responses/GatesOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/quote:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [generation]
+      summary: 报价单列表
+      operationId: listQuotes
+      responses:
+        '200':
+          description: 报价单数组
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/Quote' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [generation]
+      summary: 出报价单并存单 {onlyStale?}（同幂等键 pending 复用）
+      operationId: createQuote
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                onlyStale: { type: boolean, default: false, description: 只算 stale 受影响批 }
+      responses:
+        '201':
+          description: 报价单
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/Quote' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/quote/{quoteId}/approve:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - name: quoteId
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [generation]
+      summary: 批准报价并执行（幂等；真实 provider 无 Key 400 missing_key）
+      operationId: approveQuote
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                providerId: { type: string, default: mock }
+                wait: { type: boolean, default: false, description: true 等全部任务跑完再返回 }
+      responses:
+        '200':
+          description: quote + tasks + alreadyExecuted
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/ApproveQuoteResult' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/generate:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    post:
+      tags: [generation]
+      summary: 单节点生成（同 idempotencyKey 返回已有任务不重复扣费）
+      operationId: generateNode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GenerateInput' }
+      responses:
+        '200': { $ref: '#/components/responses/TaskOk' }
+        '201': { $ref: '#/components/responses/TaskOk' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/tasks:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [tasks]
+      summary: 项目任务列表（?batchId=&status= 过滤，轮询恢复进度）
+      operationId: listProjectTasks
+      parameters:
+        - name: batchId
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/TaskStatus' }
+      responses:
+        '200': { $ref: '#/components/responses/TaskListOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/tasks/retry-failed:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    post:
+      tags: [tasks]
+      summary: 只续跑失败段（succeeded 不动不重复扣费）
+      operationId: retryFailedTasks
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                batchId: { type: string }
+                wait: { type: boolean, default: false }
+      responses:
+        '200': { $ref: '#/components/responses/TaskListOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/tasks/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+        description: 任务 id
+    get:
+      tags: [tasks]
+      summary: 任务详情（轮询用）
+      operationId: getTask
+      responses:
+        '200': { $ref: '#/components/responses/TaskOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/tasks/{id}/cancel:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+        description: 任务 id
+    post:
+      tags: [tasks]
+      summary: 取消任务（running 迟到结果丢弃不入账；终态幂等）
+      operationId: cancelTask
+      responses:
+        '200': { $ref: '#/components/responses/TaskOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/tasks/{id}/retry:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+        description: 任务 id
+    post:
+      tags: [tasks]
+      summary: 重试失败任务（非 failed 409 invalid_state）
+      operationId: retryTask
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                wait: { type: boolean, default: false }
+      responses:
+        '200': { $ref: '#/components/responses/TaskOk' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/projects/{id}/ledger:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [ledger]
+      summary: 用量账（逐笔 + 已花/预算/剩余）
+      operationId: getLedger
+      responses:
+        '200':
+          description: 账本
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/LedgerResponse' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/providers:
+    get:
+      tags: [providers]
+      summary: 供应商列表（目录+已配置+注册表合并，脱敏 hasKey）
+      operationId: listProviders
+      responses:
+        '200': { $ref: '#/components/responses/ProviderListOk' }
+    put:
+      tags: [providers]
+      summary: 保存供应商配置（单条或 {providers:[...]} 批量；apiKey 空=保留，clearKey=true 清除）
+      operationId: saveProviders
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - { $ref: '#/components/schemas/ProviderInput' }
+                - type: object
+                  required: [providers]
+                  properties:
+                    providers: { type: array, items: { $ref: '#/components/schemas/ProviderInput' } }
+      responses:
+        '200': { $ref: '#/components/responses/SaveProvidersOk' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [providers]
+      summary: 保存供应商配置（同 PUT）
+      operationId: saveProvidersPost
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - { $ref: '#/components/schemas/ProviderInput' }
+                - type: object
+                  required: [providers]
+                  properties:
+                    providers: { type: array, items: { $ref: '#/components/schemas/ProviderInput' } }
+      responses:
+        '200': { $ref: '#/components/responses/SaveProvidersOk' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/providers/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+        description: 供应商 id（如 mock/seedance/minimax-h3）
+    get:
+      tags: [providers]
+      summary: 单个供应商（脱敏）
+      operationId: getProvider
+      responses:
+        '200':
+          description: 供应商
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/SanitizedProvider' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [providers]
+      summary: 删除供应商配置（含服务端 Key）
+      operationId: deleteProvider
+      responses:
+        '200': { $ref: '#/components/responses/DeleteOk' }
+  /api/projects/{id}/export:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [projects]
+      summary: 项目包 JSON 下载（脱敏，可 import）
+      operationId: exportProject
+      responses:
+        '200':
+          description: 项目包文件
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectPackage' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/export/srt:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [projects]
+      summary: SRT 字幕下载
+      operationId: exportSrt
+      responses:
+        '200':
+          description: SRT 文本
+          content:
+            text/plain:
+              schema: { type: string }
+        '404': { $ref: '#/components/responses/NotFound' }
+components:
+  parameters:
+    ProjectId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+      description: 项目 id
+    NodeId:
+      name: nodeId
+      in: path
+      required: true
+      schema: { type: string }
+      description: 节点 id
+  responses:
+    BadRequest:
+      description: 参数错误（code 见 API.md 错误码表，如 missing_key/invalid_node_type）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    NotFound:
+      description: 资源不存在（code=not_found）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Conflict:
+      description: 冲突/状态不允许（code=conflict 或 invalid_state）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    HealthOk:
+      description: 健康信息
+      content:
+        application/json:
+          schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/Health' } } }
+    ProjectOk:
+      description: 项目
+      content:
+        application/json:
+          schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/Project' } } }
+    ProjectCreated:
+      description: 新建/导入的项目
+      content:
+        application/json:
+          schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/Project' } } }
+    NodeOk:
+      description: 节点
+      content:
+        application/json:
+          schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/CanvasNode' } } }
+    NodeCreated:
+      description: 新建节点
+      content:
+        application/json:
+          schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/CanvasNode' } } }
+    TaskOk:
+      description: 任务
+      content:
+        application/json:
+          schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/Task' } } }
+    TaskListOk:
+      description: 任务数组
+      content:
+        application/json:
+          schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/Task' } } } }
+    GatesOk:
+      description: 质量门结果
+      content:
+        application/json:
+          schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/GatesResponse' } } }
+    DeleteOk:
+      description: 删除结果
+      content:
+        application/json:
+          schema: { type: object, required: [data], properties: { data: { $ref: '#/components/schemas/DeleteResult' } } }
+    ProviderListOk:
+      description: 供应商数组
+      content:
+        application/json:
+          schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: '#/components/schemas/SanitizedProvider' } } } }
+    SaveProvidersOk:
+      description: 保存结果（provider 为本次保存的第一条，providers 为全量列表）
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data:
+                type: object
+                properties:
+                  provider: { oneOf: [{ $ref: '#/components/schemas/SanitizedProvider' }, { type: 'null' }] }
+                  providers: { type: array, items: { $ref: '#/components/schemas/SanitizedProvider' } }
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: missing_key }
+            message: { type: string, example: 'seedance 未配置 API Key：请在供应商面板填写 BYOK Key，或显式选择 Mock 生成器' }
+    Health:
+      type: object
+      required: [status, time, projects, tasks]
+      properties:
+        status: { type: string, example: ok }
+        time: { type: string, format: date-time }
+        projects: { type: integer }
+        tasks: { type: object, additionalProperties: { type: integer }, description: 按任务状态计数 }
+    NodeType:
+      type: string
+      enum: [source, outline, character, scene, prop, script, staging, segment, image, video, voice, editor, qc, text, group]
+    NodeStatus:
+      type: string
+      enum: [idle, waiting, queued, running, completed, error, stale]
+    LaneId:
+      type: string
+      enum: [adapt, assets, script, staging, storyboard, film]
+    RefRole:
+      type: string
+      enum: [beat-claim, character-ref, scene-ref, prop-ref, first-frame, last-frame, voice, blocking, upstream, structure]
+    ConfirmGateId:
+      type: string
+      enum: [skeleton, anchor, quote, final-review]
+    TaskStatus:
+      type: string
+      enum: [queued, running, succeeded, failed, cancelled]
+    TaskKind:
+      type: string
+      enum: [text, image, video, voice]
+    Take:
+      type: object
+      required: [id, createdAt, model, providerId, prompt, params, inputFingerprint, output, cost]
+      properties:
+        id: { type: string }
+        createdAt: { type: string, format: date-time }
+        model: { type: string }
+        providerId: { type: string }
+        prompt: { type: string }
+        params: { type: object, additionalProperties: true }
+        inputFingerprint: { type: string }
+        output: { type: string, description: 资产 URL/storageKey 或 Mock 占位描述，不存 base64 }
+        cost: { type: number, description: 元 }
+    GateResult:
+      type: object
+      required: [gateId, stage, passed, message]
+      properties:
+        gateId: { type: string }
+        stage: { type: string }
+        passed: { type: boolean }
+        message: { type: string }
+        nodeId: { type: string }
+    CanvasNode:
+      type: object
+      required: [id, type, title, lane, position, status, data, takes, activeTakeIndex, lastCost, gateResults, revision]
+      properties:
+        id: { type: string }
+        type: { $ref: '#/components/schemas/NodeType' }
+        title: { type: string }
+        lane: { $ref: '#/components/schemas/LaneId' }
+        position:
+          type: object
+          required: [x, y]
+          properties: { x: { type: number }, y: { type: number } }
+        status: { $ref: '#/components/schemas/NodeStatus' }
+        staleReason: { type: string }
+        model: { type: string }
+        providerId: { type: string }
+        data: { type: object, additionalProperties: true, description: 领域字段（按 type 不同） }
+        takes: { type: array, items: { $ref: '#/components/schemas/Take' } }
+        activeTakeIndex: { type: integer, description: -1 表示无启用 take }
+        lastCost: { type: number }
+        gateResults: { type: array, items: { $ref: '#/components/schemas/GateResult' } }
+        revision: { type: integer }
+    CanvasEdge:
+      type: object
+      required: [id, source, target, role]
+      properties:
+        id: { type: string }
+        source: { type: string }
+        target: { type: string }
+        role: { $ref: '#/components/schemas/RefRole' }
+        payload: { type: object, additionalProperties: true, description: 'beat-claim 携带 sceneIndex/beatStart/beatEnd 等' }
+    ConfirmGate:
+      type: object
+      required: [id, label, approved]
+      properties:
+        id: { $ref: '#/components/schemas/ConfirmGateId' }
+        label: { type: string }
+        approved: { type: boolean }
+        approvedAt: { type: string, format: date-time }
+    QuoteLine:
+      type: object
+      required: [nodeId, title, kind, model, spec, unitPrice, quantity, subtotal]
+      properties:
+        nodeId: { type: string }
+        title: { type: string }
+        kind: { type: string, enum: [video, voice, image] }
+        model: { type: string }
+        spec: { type: string }
+        unitPrice: { type: number }
+        quantity: { type: number }
+        subtotal: { type: number }
+    Quote:
+      type: object
+      required: [id, idempotencyKey, createdAt, lines, total, budget, status]
+      properties:
+        id: { type: string }
+        idempotencyKey: { type: string }
+        createdAt: { type: string, format: date-time }
+        lines: { type: array, items: { $ref: '#/components/schemas/QuoteLine' } }
+        total: { type: number }
+        budget: { type: number }
+        status: { type: string, enum: [pending, approved, executed, rejected] }
+    LedgerEntry:
+      type: object
+      required: [id, at, nodeId, kind, amount, note, idempotencyKey]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        nodeId: { type: string }
+        kind: { type: string, enum: [estimate, charge, refund] }
+        amount: { type: number, description: 元 }
+        note: { type: string }
+        idempotencyKey: { type: string }
+    SanitizedProvider:
+      type: object
+      required: [id, name, channel, group, apiKey, purposes, script, enabled, hasKey]
+      properties:
+        id: { type: string, example: seedance }
+        name: { type: string }
+        channel: { type: string }
+        group: { type: string }
+        apiKey: { type: string, description: '恒为 ""（脱敏，永不回显）' }
+        hasKey: { type: boolean, description: 服务端是否已保存 Key }
+        purposes: { type: array, items: { $ref: '#/components/schemas/TaskKind' } }
+        script: { type: string }
+        enabled: { type: boolean }
+        baseUrl: { type: string, description: 渠道网关地址（可选） }
+        model: { type: string, description: 配置模型或适配器默认模型 }
+    Episode:
+      type: object
+      required: [id, index, title, status, nodeIds]
+      properties:
+        id: { type: string, example: ep1 }
+        index: { type: integer, description: 1-based 集号 }
+        title: { type: string }
+        status: { type: string, enum: [empty, skeleton, in-progress, completed] }
+        synopsis: { type: string }
+        nodeIds: { type: array, items: { type: string } }
+    ProjectMeta:
+      type: object
+      required: [genre, episodes, episodeSeconds, aspect, style, budget]
+      properties:
+        genre: { type: string }
+        episodes: { type: integer }
+        episodeSeconds: { type: number }
+        aspect: { type: string, example: '9:16' }
+        style: { type: string }
+        budget: { type: number, description: 元 }
+    Project:
+      type: object
+      required: [id, title, meta, novel, nodes, edges, confirmGates, quotes, ledger, providers, revision]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        meta: { $ref: '#/components/schemas/ProjectMeta' }
+        novel:
+          type: object
+          required: [text, chapters]
+          properties:
+            text: { type: string }
+            chapters: { type: integer }
+        episodes: { type: array, items: { $ref: '#/components/schemas/Episode' } }
+        nodes: { type: array, items: { $ref: '#/components/schemas/CanvasNode' } }
+        edges: { type: array, items: { $ref: '#/components/schemas/CanvasEdge' } }
+        confirmGates: { type: array, items: { $ref: '#/components/schemas/ConfirmGate' } }
+        quotes: { type: array, items: { $ref: '#/components/schemas/Quote' } }
+        ledger: { type: array, items: { $ref: '#/components/schemas/LedgerEntry' } }
+        providers: { type: array, items: { $ref: '#/components/schemas/SanitizedProvider' } }
+        revision: { type: integer }
+    ProjectPackage:
+      type: object
+      required: [kind, version, exportedAt, project]
+      properties:
+        kind: { type: string, example: infinite-canvas-drama/project }
+        version: { type: integer, example: 1 }
+        exportedAt: { type: string, format: date-time }
+        project: { $ref: '#/components/schemas/Project' }
+    Task:
+      type: object
+      required: [id, projectId, kind, providerId, status, attempts, idempotencyKey, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        nodeId: { type: string }
+        quoteId: { type: string }
+        batchId: { type: string, example: batch-quote-abc123 }
+        kind: { $ref: '#/components/schemas/TaskKind' }
+        providerId: { type: string }
+        status: { $ref: '#/components/schemas/TaskStatus' }
+        attempts: { type: integer }
+        idempotencyKey: { type: string }
+        prompt: { type: string }
+        params: { type: object, additionalProperties: true }
+        references: { type: array, items: { type: string } }
+        model: { type: string }
+        costEstimate: { type: number }
+        cancelRequested: { type: boolean }
+        error:
+          type: object
+          required: [code, message, retryable]
+          properties:
+            code: { type: string, example: rate_limit }
+            message: { type: string }
+            retryable: { type: boolean }
+        result:
+          type: object
+          required: [output, cost, model, prompt]
+          properties:
+            output: { type: string }
+            cost: { type: number }
+            model: { type: string }
+            prompt: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Asset:
+      allOf:
+        - { $ref: '#/components/schemas/CanvasNode' }
+        - type: object
+          required: [version, anchor, variants, takeCount, activeTake, downstreamCount]
+          properties:
+            version: { type: number, description: 锚点版本 }
+            anchor: { type: [string, 'null'] }
+            variants: { type: array, items: true }
+            takeCount: { type: integer }
+            activeTake: { oneOf: [{ $ref: '#/components/schemas/Take' }, { type: 'null' }] }
+            downstreamCount: { type: integer }
+    GatesResponse:
+      type: object
+      required: [results, passed, failed, allPassed]
+      properties:
+        results: { type: array, items: { $ref: '#/components/schemas/GateResult' } }
+        passed: { type: integer }
+        failed: { type: integer }
+        allPassed: { type: boolean }
+    LedgerResponse:
+      type: object
+      required: [entries, totalSpent, budget, remaining]
+      properties:
+        entries: { type: array, items: { $ref: '#/components/schemas/LedgerEntry' } }
+        totalSpent: { type: number }
+        budget: { type: number }
+        remaining: { type: number }
+    TakesResponse:
+      type: object
+      required: [takes, activeTakeIndex]
+      properties:
+        takes: { type: array, items: { $ref: '#/components/schemas/Take' } }
+        activeTakeIndex: { type: integer }
+    ActivateTakeResult:
+      type: object
+      required: [nodeId, activeTakeIndex, take]
+      properties:
+        nodeId: { type: string }
+        activeTakeIndex: { type: integer }
+        take: { $ref: '#/components/schemas/Take' }
+    ApproveQuoteResult:
+      type: object
+      required: [quote, tasks, alreadyExecuted]
+      properties:
+        quote: { $ref: '#/components/schemas/Quote' }
+        tasks: { type: array, items: { $ref: '#/components/schemas/Task' } }
+        alreadyExecuted: { type: boolean, description: true 表示重复批准命中幂等，未重复扣费 }
+    DeleteResult:
+      type: object
+      required: [deleted, id]
+      properties:
+        deleted: { type: boolean }
+        id: { type: string }
+    CreateProjectInput:
+      type: object
+      description: '{title, meta?, novel?} 建空白骨架；或完整项目对象（含 nodes/edges）按导入处理'
+      properties:
+        title: { type: string }
+        meta: { $ref: '#/components/schemas/ProjectMeta' }
+        novel:
+          type: object
+          properties:
+            text: { type: string }
+            chapters: { type: integer }
+        nodes: { type: array, items: { $ref: '#/components/schemas/CanvasNode' } }
+        edges: { type: array, items: { $ref: '#/components/schemas/CanvasEdge' } }
+      additionalProperties: true
+    UpdateProjectInput:
+      type: object
+      properties:
+        title: { type: string }
+        meta: { $ref: '#/components/schemas/ProjectMeta' }
+        novel:
+          type: object
+          properties:
+            text: { type: string }
+            chapters: { type: integer }
+    CreateEpisodeInput:
+      type: object
+      properties:
+        index: { type: integer, description: 不传接在最大集号之后 }
+        title: { type: string }
+        status: { type: string, enum: [empty, skeleton, in-progress, completed] }
+        synopsis: { type: string }
+        nodeIds: { type: array, items: { type: string } }
+        id: { type: string }
+    UpdateEpisodeInput:
+      type: object
+      properties:
+        title: { type: string }
+        status: { type: string, enum: [empty, skeleton, in-progress, completed] }
+        synopsis: { type: string }
+        nodeIds: { type: array, items: { type: string } }
+    CreateNodeInput:
+      type: object
+      required: [type]
+      properties:
+        type: { $ref: '#/components/schemas/NodeType' }
+        title: { type: string }
+        data: { type: object, additionalProperties: true }
+        lane: { $ref: '#/components/schemas/LaneId' }
+        position:
+          type: object
+          properties: { x: { type: number }, y: { type: number } }
+        episodeId: { type: string, description: 存在时把节点挂到该集 }
+        id: { type: string }
+        status: { $ref: '#/components/schemas/NodeStatus' }
+        model: { type: string }
+        providerId: { type: string }
+    UpdateNodeInput:
+      type: object
+      properties:
+        data: { type: object, additionalProperties: true, description: 默认合并，replaceData=true 整体替换 }
+        replaceData: { type: boolean, default: false }
+        title: { type: string }
+        status: { $ref: '#/components/schemas/NodeStatus' }
+        position:
+          type: object
+          properties: { x: { type: number }, y: { type: number } }
+        lane: { $ref: '#/components/schemas/LaneId' }
+        model: { type: string }
+        providerId: { type: string }
+    CreateEdgeInput:
+      type: object
+      required: [source, target]
+      properties:
+        source: { type: string }
+        target: { type: string }
+        role: { $ref: '#/components/schemas/RefRole', default: upstream }
+        payload: { type: object, additionalProperties: true }
+        id: { type: string }
+    GenerateInput:
+      type: object
+      required: [nodeId]
+      properties:
+        nodeId: { type: string }
+        providerId: { type: string, default: mock }
+        kind: { $ref: '#/components/schemas/TaskKind', description: 不传按节点类型推导 }
+        prompt: { type: string, description: 不传由服务端按节点数据编译 }
+        model: { type: string }
+        params: { type: object, additionalProperties: true }
+        idempotencyKey: { type: string, description: 同键重复调用返回已有任务 }
+        wait: { type: boolean, default: false, description: true 等任务跑完再返回 }
+    ProviderInput:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, example: seedance }
+        apiKey: { type: string, description: '空/不传=保留已有 Key；响应永不回显' }
+        clearKey: { type: boolean, default: false, description: true 清除服务端 Key }
+        baseUrl: { type: string, description: 渠道网关地址，不填用官方默认 }
+        model: { type: string, description: 覆盖适配器默认模型 }
+        purposes: { type: array, items: { $ref: '#/components/schemas/TaskKind' } }
+        enabled: { type: boolean }
+        name: { type: string }
+        channel: { type: string }
+        group: { type: string }
+        script: { type: string }

@@ -133,11 +133,25 @@ export interface ProviderConfig {
   enabled: boolean;
 }
 
+export type EpisodeStatus = "empty" | "skeleton" | "in-progress" | "completed";
+
+export interface Episode {
+  id: string;
+  /** 1-based 集号 */
+  index: number;
+  title: string;
+  status: EpisodeStatus;
+  synopsis?: string;
+  /** 本集关联的画布节点（第 1 集默认关联项目现有全部节点） */
+  nodeIds: string[];
+}
+
 export interface Project {
   id: string;
   title: string;
   meta: { genre: string; episodes: number; episodeSeconds: number; aspect: string; style: string; budget: number };
   novel: { text: string; chapters: number };
+  episodes?: Episode[];
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   confirmGates: ConfirmGate[];

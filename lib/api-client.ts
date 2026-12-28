@@ -1,0 +1,442 @@
+import type {
+  CanvasEdge, CanvasNode, ConfirmGate, Episode, GateResult, LedgerEntry,
+  NodeType, Project, ProviderConfig, Quote, RefRole, Take,
+} from "./types";
+
+/**
+ * 前端类型化 API 客户端：封装全部 /api 端点。
+ * - 成功响应统一 { data }，此处解包后返回 data；
+ * - 失败响应统一 { error: { code, message } }，此处抛 ApiError(code/message/status)；
+ * - 网络层失败（服务未启动/断网）抛 ApiError code="network_error", status=0，
+ *   调用方必须明确提示用户，不得静默回退造假数据。
+ * 类型只依赖 lib/types（客户端安全），不 import lib/server/*。
+ */
+
+export class ApiError extends Error {
+  code: string;
+  status: number;
+  constructor(code: string, message: string, status = 0) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/* ---------------- 服务端响应类型（与 lib/server 形状对齐，客户端独立声明） ---------------- */
+
+/** 脱敏供应商：apiKey 恒为 ""，hasKey 表示服务端是否已保存 Key */
+export type SanitizedProvider = ProviderConfig & {
+  hasKey: boolean;
+  baseUrl?: string;
+  model?: string;
+};
+export type SanitizedProject = Omit<Project, "providers"> & { providers: SanitizedProvider[] };
+
+export interface HealthInfo {
+  status: string;
+  time: string;
+  projects: number;
+  tasks: Record<string, number>;
+}
+
+export type TaskStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+export type TaskKind = "text" | "image" | "video" | "voice";
+export const TERMINAL_TASK_STATUSES: TaskStatus[] = ["succeeded", "failed", "cancelled"];
+
+export interface Task {
+  id: string;
+  projectId: string;
+  nodeId?: string;
+  quoteId?: string;
+  batchId?: string;
+  kind: TaskKind;
+  providerId: string;
+  status: TaskStatus;
+  attempts: number;
+  idempotencyKey: string;
+  prompt?: string;
+  params?: Record<string, unknown>;
+  references?: string[];
+  model?: string;
+  costEstimate?: number;
+  cancelRequested?: boolean;
+  error?: { code: string; message: string; retryable: boolean };
+  result?: { output: string; cost: number; model: string; prompt: string };
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GatesResponse {
+  results: GateResult[];
+  passed: number;
+  failed: number;
+  allPassed: boolean;
+}
+
+export interface LedgerResponse {
+  entries: LedgerEntry[];
+  totalSpent: number;
+  budget: number;
+  remaining: number;
+}
+
+export type AssetNode = CanvasNode & {
+  version: number;
+  anchor: string | null;
+  variants: unknown[];
+  takeCount: number;
+  activeTake: Take | null;
+  downstreamCount: number;
+};
+
+export interface ApproveQuoteResult {
+  quote: Quote;
+  tasks: Task[];
+  alreadyExecuted: boolean;
+}
+
+export interface TakesResponse {
+  takes: Take[];
+  activeTakeIndex: number;
+}
+
+export interface ActivateTakeResult {
+  nodeId: string;
+  activeTakeIndex: number;
+  take: Take;
+}
+
+export interface DeleteResult {
+  deleted: boolean;
+  id: string;
+}
+
+export interface SaveProvidersResult {
+  provider: SanitizedProvider | null;
+  providers: SanitizedProvider[];
+}
+
+export type EpisodeWithNodes = Episode & { nodes: CanvasNode[] };
+
+/* ---------------- 请求入参类型 ---------------- */
+
+export interface CreateProjectInput {
+  title?: string;
+  meta?: Partial<Project["meta"]>;
+  novel?: Project["novel"];
+  /** 传完整项目对象（含 nodes/edges）时按导入处理 */
+  [key: string]: unknown;
+}
+
+export interface UpdateProjectInput {
+  title?: string;
+  meta?: Partial<Project["meta"]>;
+  novel?: Partial<Project["novel"]>;
+}
+
+export interface CreateEpisodeInput {
+  index?: number;
+  title?: string;
+  status?: Episode["status"];
+  synopsis?: string;
+  nodeIds?: string[];
+  id?: string;
+}
+
+export interface UpdateEpisodeInput {
+  title?: string;
+  status?: Episode["status"];
+  synopsis?: string;
+  nodeIds?: string[];
+}
+
+export interface CreateNodeInput {
+  type: NodeType;
+  title?: string;
+  data?: Record<string, unknown>;
+  lane?: CanvasNode["lane"];
+  position?: { x: number; y: number };
+  episodeId?: string;
+  id?: string;
+  status?: CanvasNode["status"];
+  model?: string;
+  providerId?: string;
+}
+
+export interface UpdateNodeInput {
+  /** 默认与现有 data 合并；replaceData=true 时整体替换 */
+  data?: Record<string, unknown>;
+  replaceData?: boolean;
+  title?: string;
+  status?: CanvasNode["status"];
+  position?: { x: number; y: number };
+  lane?: CanvasNode["lane"];
+  model?: string;
+  providerId?: string;
+}
+
+export interface CreateEdgeInput {
+  source: string;
+  target: string;
+  role?: RefRole;
+  payload?: Record<string, unknown>;
+  id?: string;
+}
+
+export interface GenerateInput {
+  nodeId: string;
+  providerId?: string;
+  kind?: TaskKind;
+  prompt?: string;
+  model?: string;
+  params?: Record<string, unknown>;
+  idempotencyKey?: string;
+  /** true 时等任务跑完再返回；false（默认）立即返回 queued/running 任务，需轮询 */
+  wait?: boolean;
+}
+
+export interface ProviderInput {
+  id: string;
+  /** 空字符串/不传 = 保留服务端已有 Key；clearKey=true 才清除 */
+  apiKey?: string;
+  clearKey?: boolean;
+  baseUrl?: string;
+  model?: string;
+  purposes?: ProviderConfig["purposes"];
+  enabled?: boolean;
+  name?: string;
+  channel?: string;
+  group?: string;
+  script?: string;
+}
+
+export interface PollOptions {
+  intervalMs?: number;
+  timeoutMs?: number;
+  onUpdate?: (tasks: Task[]) => void;
+}
+
+/* ---------------- 客户端 ---------------- */
+
+type FetchFn = typeof fetch;
+
+export interface ApiClient {
+  health(): Promise<HealthInfo>;
+  listProjects(): Promise<SanitizedProject[]>;
+  createProject(input: CreateProjectInput | Project): Promise<SanitizedProject>;
+  importProject(pkg: unknown): Promise<SanitizedProject>;
+  getProject(id: string): Promise<SanitizedProject>;
+  updateProject(id: string, input: UpdateProjectInput): Promise<SanitizedProject>;
+  deleteProject(id: string): Promise<DeleteResult>;
+  listEpisodes(projectId: string): Promise<Episode[]>;
+  createEpisode(projectId: string, input?: CreateEpisodeInput): Promise<Episode>;
+  getEpisode(projectId: string, epId: string): Promise<EpisodeWithNodes>;
+  updateEpisode(projectId: string, epId: string, input: UpdateEpisodeInput): Promise<Episode>;
+  listNodes(projectId: string): Promise<CanvasNode[]>;
+  createNode(projectId: string, input: CreateNodeInput): Promise<CanvasNode>;
+  getNode(projectId: string, nodeId: string): Promise<CanvasNode>;
+  updateNode(projectId: string, nodeId: string, input: UpdateNodeInput): Promise<CanvasNode>;
+  deleteNode(projectId: string, nodeId: string): Promise<DeleteResult>;
+  listEdges(projectId: string): Promise<CanvasEdge[]>;
+  createEdge(projectId: string, input: CreateEdgeInput): Promise<CanvasEdge>;
+  deleteEdge(projectId: string, edgeId: string): Promise<DeleteResult>;
+  listAssets(projectId: string): Promise<AssetNode[]>;
+  /** 质量门：POST 跑一遍并把结果写回各节点 gateResults */
+  runGates(projectId: string): Promise<GatesResponse>;
+  listConfirmGates(projectId: string): Promise<ConfirmGate[]>;
+  setConfirmGate(projectId: string, gateId: ConfirmGate["id"], approved: boolean): Promise<ConfirmGate[]>;
+  listQuotes(projectId: string): Promise<Quote[]>;
+  createQuote(projectId: string, input?: { onlyStale?: boolean }): Promise<Quote>;
+  approveQuote(projectId: string, quoteId: string, input?: { providerId?: string; wait?: boolean }): Promise<ApproveQuoteResult>;
+  generate(projectId: string, input: GenerateInput): Promise<Task>;
+  getTask(taskId: string): Promise<Task>;
+  cancelTask(taskId: string): Promise<Task>;
+  retryTask(taskId: string, input?: { wait?: boolean }): Promise<Task>;
+  listProjectTasks(projectId: string, filter?: { batchId?: string; status?: TaskStatus }): Promise<Task[]>;
+  retryFailedTasks(projectId: string, input?: { batchId?: string; wait?: boolean }): Promise<Task[]>;
+  listTakes(projectId: string, nodeId: string): Promise<TakesResponse>;
+  activateTake(projectId: string, nodeId: string, takeId: string): Promise<ActivateTakeResult>;
+  getLedger(projectId: string): Promise<LedgerResponse>;
+  listProviders(): Promise<SanitizedProvider[]>;
+  saveProvider(input: ProviderInput): Promise<SaveProvidersResult>;
+  saveProviders(inputs: ProviderInput[]): Promise<SaveProvidersResult>;
+  getProvider(id: string): Promise<SanitizedProvider>;
+  deleteProvider(id: string): Promise<DeleteResult>;
+  /** 项目包 JSON 文本（脱敏，可再 importProject） */
+  exportProject(projectId: string): Promise<string>;
+  /** SRT 字幕文本 */
+  exportSrt(projectId: string): Promise<string>;
+  /** 轮询单个任务直到终态（succeeded/failed/cancelled）或超时抛 ApiError(poll_timeout) */
+  waitForTask(taskId: string, opts?: PollOptions): Promise<Task>;
+  /** 轮询项目任务（可按 batchId / taskIds 过滤）直到全部终态 */
+  waitForProjectTasks(
+    projectId: string,
+    filter?: { batchId?: string; taskIds?: string[] },
+    opts?: PollOptions,
+  ): Promise<Task[]>;
+}
+
+export function createApiClient(baseUrl = "", fetchFn: FetchFn = (...a) => fetch(...a)): ApiClient {
+  const enc = encodeURIComponent;
+
+  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    let res: Response;
+    try {
+      res = await fetchFn(`${baseUrl}${path}`, {
+        method,
+        headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        cache: "no-store",
+      });
+    } catch (e) {
+      throw new ApiError(
+        "network_error",
+        `无法连接服务接口 ${method} ${path}：${e instanceof Error ? e.message : String(e)}（请确认服务已启动）`,
+        0,
+      );
+    }
+    const text = await res.text().catch(() => "");
+    let parsed: unknown = null;
+    if (text) {
+      try { parsed = JSON.parse(text); } catch { /* 非 JSON 响应按错误处理 */ }
+    }
+    if (!res.ok) {
+      const err = (parsed as { error?: { code?: string; message?: string } } | null)?.error;
+      throw new ApiError(
+        err?.code ?? `http_${res.status}`,
+        err?.message ?? `接口 ${method} ${path} 返回 HTTP ${res.status}${text ? `：${text.slice(0, 200)}` : ""}`,
+        res.status,
+      );
+    }
+    if (parsed && typeof parsed === "object" && "data" in parsed) {
+      return (parsed as { data: T }).data;
+    }
+    return parsed as T;
+  }
+
+  /** 下载类端点（export / srt）返回裸文本，不走 {data} 包装；错误仍是 {error} */
+  async function requestText(path: string): Promise<string> {
+    let res: Response;
+    try {
+      res = await fetchFn(`${baseUrl}${path}`, { cache: "no-store" });
+    } catch (e) {
+      throw new ApiError("network_error", `无法连接服务接口 GET ${path}：${e instanceof Error ? e.message : String(e)}`, 0);
+    }
+    const text = await res.text().catch(() => "");
+    if (!res.ok) {
+      let code = `http_${res.status}`;
+      let message = `接口 GET ${path} 返回 HTTP ${res.status}`;
+      try {
+        const err = (JSON.parse(text) as { error?: { code?: string; message?: string } }).error;
+        if (err?.code) code = err.code;
+        if (err?.message) message = err.message;
+      } catch { /* 保持默认 */ }
+      throw new ApiError(code, message, res.status);
+    }
+    return text;
+  }
+
+  const client: ApiClient = {
+    health: () => request("GET", "/api/health"),
+    listProjects: () => request("GET", "/api/projects"),
+    createProject: (input) => request("POST", "/api/projects", input),
+    importProject: (pkg) => request("POST", "/api/projects/import", pkg),
+    getProject: (id) => request("GET", `/api/projects/${enc(id)}`),
+    updateProject: (id, input) => request("PATCH", `/api/projects/${enc(id)}`, input),
+    deleteProject: (id) => request("DELETE", `/api/projects/${enc(id)}`),
+
+    listEpisodes: (pid) => request("GET", `/api/projects/${enc(pid)}/episodes`),
+    createEpisode: (pid, input = {}) => request("POST", `/api/projects/${enc(pid)}/episodes`, input),
+    getEpisode: (pid, epId) => request("GET", `/api/projects/${enc(pid)}/episodes/${enc(epId)}`),
+    updateEpisode: (pid, epId, input) => request("PATCH", `/api/projects/${enc(pid)}/episodes/${enc(epId)}`, input),
+
+    listNodes: (pid) => request("GET", `/api/projects/${enc(pid)}/nodes`),
+    createNode: (pid, input) => request("POST", `/api/projects/${enc(pid)}/nodes`, input),
+    getNode: (pid, nodeId) => request("GET", `/api/projects/${enc(pid)}/nodes/${enc(nodeId)}`),
+    updateNode: (pid, nodeId, input) => request("PATCH", `/api/projects/${enc(pid)}/nodes/${enc(nodeId)}`, input),
+    deleteNode: (pid, nodeId) => request("DELETE", `/api/projects/${enc(pid)}/nodes/${enc(nodeId)}`),
+
+    listEdges: (pid) => request("GET", `/api/projects/${enc(pid)}/edges`),
+    createEdge: (pid, input) => request("POST", `/api/projects/${enc(pid)}/edges`, input),
+    deleteEdge: (pid, edgeId) => request("DELETE", `/api/projects/${enc(pid)}/edges?edgeId=${enc(edgeId)}`),
+
+    listAssets: (pid) => request("GET", `/api/projects/${enc(pid)}/assets`),
+    runGates: (pid) => request("POST", `/api/projects/${enc(pid)}/gates`, {}),
+    listConfirmGates: (pid) => request("GET", `/api/projects/${enc(pid)}/confirm-gates`),
+    setConfirmGate: (pid, gateId, approved) =>
+      request("POST", `/api/projects/${enc(pid)}/confirm-gates`, { gateId, approved }),
+
+    listQuotes: (pid) => request("GET", `/api/projects/${enc(pid)}/quote`),
+    createQuote: (pid, input = {}) => request("POST", `/api/projects/${enc(pid)}/quote`, input),
+    approveQuote: (pid, quoteId, input = {}) =>
+      request("POST", `/api/projects/${enc(pid)}/quote/${enc(quoteId)}/approve`, input),
+    generate: (pid, input) => request("POST", `/api/projects/${enc(pid)}/generate`, input),
+
+    getTask: (taskId) => request("GET", `/api/tasks/${enc(taskId)}`),
+    cancelTask: (taskId) => request("POST", `/api/tasks/${enc(taskId)}/cancel`, {}),
+    retryTask: (taskId, input = {}) => request("POST", `/api/tasks/${enc(taskId)}/retry`, input),
+    listProjectTasks: (pid, filter = {}) => {
+      const q = new URLSearchParams();
+      if (filter.batchId) q.set("batchId", filter.batchId);
+      if (filter.status) q.set("status", filter.status);
+      const qs = q.toString();
+      return request("GET", `/api/projects/${enc(pid)}/tasks${qs ? `?${qs}` : ""}`);
+    },
+    retryFailedTasks: (pid, input = {}) => request("POST", `/api/projects/${enc(pid)}/tasks/retry-failed`, input),
+
+    listTakes: (pid, nodeId) => request("GET", `/api/projects/${enc(pid)}/nodes/${enc(nodeId)}/takes`),
+    activateTake: (pid, nodeId, takeId) =>
+      request("POST", `/api/projects/${enc(pid)}/nodes/${enc(nodeId)}/takes/${enc(takeId)}/activate`, {}),
+
+    getLedger: (pid) => request("GET", `/api/projects/${enc(pid)}/ledger`),
+
+    listProviders: () => request("GET", "/api/providers"),
+    saveProvider: (input) => request("PUT", "/api/providers", input),
+    saveProviders: (inputs) => request("PUT", "/api/providers", { providers: inputs }),
+    getProvider: (id) => request("GET", `/api/providers/${enc(id)}`),
+    deleteProvider: (id) => request("DELETE", `/api/providers/${enc(id)}`),
+
+    exportProject: (pid) => requestText(`/api/projects/${enc(pid)}/export`),
+    exportSrt: (pid) => requestText(`/api/projects/${enc(pid)}/export/srt`),
+
+    async waitForTask(taskId, opts = {}) {
+      const tasks = await poll(
+        async () => [await client.getTask(taskId)],
+        opts,
+      );
+      return tasks[0];
+    },
+
+    async waitForProjectTasks(projectId, filter = {}, opts = {}) {
+      return poll(async () => {
+        const all = await client.listProjectTasks(projectId, { batchId: filter.batchId });
+        return filter.taskIds?.length ? all.filter((t) => filter.taskIds!.includes(t.id)) : all;
+      }, opts);
+    },
+  };
+
+  async function poll(fetchTasks: () => Promise<Task[]>, opts: PollOptions): Promise<Task[]> {
+    const intervalMs = opts.intervalMs ?? 800;
+    const timeoutMs = opts.timeoutMs ?? 10 * 60 * 1000;
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const tasks = await fetchTasks();
+      opts.onUpdate?.(tasks);
+      if (tasks.every((t) => TERMINAL_TASK_STATUSES.includes(t.status))) return tasks;
+      if (Date.now() >= deadline) {
+        throw new ApiError(
+          "poll_timeout",
+          `任务轮询超时（${Math.round(timeoutMs / 1000)}s）：${tasks.filter((t) => !TERMINAL_TASK_STATUSES.includes(t.status)).length} 个任务未到终态，可稍后在任务列表查看或重试`,
+          0,
+        );
+      }
+      await new Promise((r) => setTimeout(r, intervalMs));
+    }
+  }
+
+  return client;
+}
+
+/** 同源默认客户端（页面直接用） */
+export const api = createApiClient();

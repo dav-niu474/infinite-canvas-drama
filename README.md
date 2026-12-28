@@ -7,25 +7,49 @@
 ```bash
 npm install
 npm run dev     # 打开 http://localhost:3000
-npm test        # 质量门 / 编译器 / 报价幂等 / 过期传导测试
+npm test        # 质量门 / 编译器 / 报价幂等 / 过期传导 / API / 适配器测试
+npm run lint    # tsc --noEmit
 npm run build   # 生产构建
+npm start       # 生产启动（默认 http://localhost:3000）
 ```
 
 无需任何 Key：内置演示集《渡口》第 1 集与 Mock 生成器，打开即可走通
 「跑质量门 → 出报价单 → 批准生成 → 改锚点看下游过期 → 只重跑过期 → 导出 JSON/SRT」。
-项目数据保存在浏览器 localStorage（单机优先），可导出项目 JSON 整包带走。
+页面数据全部走服务端 API（见下「服务接口」），项目/任务/账本/供应商配置持久化在
+服务端 JSON 数据文件；浏览器 localStorage 只作离线缓存（API 不可用时明确报错、
+标注缓存时间、只读），可导出项目 JSON 整包带走、也可导入项目包。
 
 ## MVP 范围（已实现）
 
-- **画布工作台**：一集一画布六泳道（改编/资产/剧本/站位/分镜/成片）；14 类节点（小说源、大纲、角色、场景、道具、剧本、站位、分镜段、图片、视频、配音、剪辑、QC、文本/组）；类型化连线（节拍认领、角色/场景/道具参考、首尾帧、音色、走位、上游素材、结构引用）；平移/滚轮缩放（0.05–5）/框选多选/小地图/连线建边（React Flow）；点节点看字段、take 不可变版本、stale 过期标记与下游传导。
+- **画布工作台**：一集一画布六泳道（改编/资产/剧本/站位/分镜/成片）；14 类节点（小说源、大纲、角色、场景、道具、剧本、站位、分镜段、图片、视频、配音、剪辑、QC、文本/组）；类型化连线（节拍认领、角色/场景/道具参考、首尾帧、音色、走位、上游素材、结构引用）；平移/滚轮缩放（0.05–5）/框选多选/小地图/连线建边/节点增删改与拖动落位、连线删除（React Flow，全部经 API 保存服务端）；点节点看字段、take 不可变版本与切换启用、stale 过期标记与下游传导；任务列表可取消/重试/只续跑失败段。
 - **流程逻辑**：小说导入（章节识别）→ 大纲五件套 → 资产锚点 → 剧本节拍流 → 站位走位句 → 分镜段切与节拍认领 → 视频生成 → 配音 → 剪辑字幕（SRT 导出）→ QC 导出；四道确认门（骨架拍板/锚点确认/报价批准/成片复核）可操作。
 - **质量门引擎**：核心校验器子集代码化（五件套结构、ID 引用、资产缺图清单、台词≤35字、钩子/悬念、时长折算、站位认图、段≤15s、切2–5s、六构图字段、节拍认领全覆盖恰好一次），带击穿用例测试。
-- **生成层**：供应商适配接口 + Seedance / MiniMax H3 双协议提示词编译器（同一镜头数据两种协议、参考素材编号）+ TTS 接口 + Mock 生成器；BYOK 五层配置结构（渠道/分组/Key/用途/调用脚本），Key 只存本地，未配置时明确报错、不静默降档。
-- **成本**：报价单逐段列模型/规格/单价/小计与预算对照，批准后才生成；用量账逐笔；幂等键防重复扣费；一键重跑只算 stale 受影响批。
+- **生成层**：服务端供应商适配器注册表（OpenAI/Anthropic/Gemini 文本、OpenAI/Gemini 图片、Seedance/MiniMax H3 视频、MiniMax/OpenAI TTS 配音、Mock）+ Seedance / MiniMax H3 双协议提示词编译器（同一镜头数据两种协议、参考素材编号）；BYOK 五层配置结构（渠道/分组/Key/用途/调用脚本），Key 只存服务端、响应脱敏（`hasKey`），未配置时明确报错、不静默降档 Mock。
+- **成本**：报价单逐段列模型/规格/单价/小计与预算对照，批准后才生成；用量账逐笔；幂等键防重复扣费；一键重跑只算 stale 受影响批、只续跑失败段。
+- **服务接口**：完整 REST API（项目/集/节点/连线/资产/确认门/质量门/报价/生成任务/take/账本/供应商/导入导出），前端经类型化客户端 `lib/api-client.ts` 调用，生成任务轮询到终态；详见 [API.md](API.md) 与 [openapi.yaml](openapi.yaml)。
+
+## 服务接口
+
+- 文档：[API.md](API.md)（每端点方法/路径/参数/响应示例/错误码表/幂等与任务状态机/供应商配置说明）；
+  机器可读规格：[openapi.yaml](openapi.yaml)（OpenAPI 3.1，27 路径 43 操作）。
+- 响应统一 `{data}` / 错误 `{error:{code,message}}`；执行类端点
+  （approve/generate/retry/retry-failed）传 `wait:true` 等任务跑完，
+  否则立即返回任务、轮询 `GET /api/tasks/{id}` 或 `GET /api/projects/{id}/tasks?batchId=`。
+- 环境变量 `ICD_DATA_DIR`：数据目录（`db.json` 含项目/任务/供应商 Key），默认 `./data`；
+  空库首次启动自动种子演示集；服务重启时 running 任务标 `failed(interrupted)` 可重试。
+  例：`ICD_DATA_DIR=/tmp/icd-data npm start`。`PORT` 为监听端口（默认 3000）。
+- Mock 开关：无环境变量开关。生成默认 `providerId:"mock"`（无需 Key、不联网、
+  输出 `mock://...` 占位）；真实供应商须显式选择且已在供应商面板保存 Key，
+  无 Key/已禁用明确报错（`missing_key`/`provider_disabled`），绝不静默降档 Mock。
+- 当前无登录鉴权（单机/自托管定位）；公网部署请在反向代理层加访问控制，
+  不要暴露含 Key 的数据目录。
 
 ## 尚未实现（明说）
 
-- 真实供应商 HTTP 调用（Seedance / MiniMax H3 / TTS 的提交、轮询、回执）只留接口骨架，当前生成走 Mock 占位输出，不产出真实视频/音频文件。
+- 真实供应商适配器已有请求构造/响应解析/错误分类实现与单元测试（mock fetch），
+  但**尚未用真实 Key 实测**各家线上接口（Seedance / MiniMax H3 / TTS 等的提交、轮询、回执）；
+  无 Key 时生成走 Mock 占位输出，不产出真实视频/音频文件。报价单价为示意价，
+  适配器无可靠价目时按报价估算入账，与渠道实际账单可能有出入。
 - 大纲/剧本/分镜的 LLM 自动生成（当前为演示集结构 + 导入登记）；60 道质量门只移植了核心子集。
 - 剪辑台多轨时间线编辑、FFmpeg 合成 MP4、剪映草稿导出、QC 抽帧比对为节点占位。
 - 云端账号、团队协作、跨集资产账本 UI、MCP Agent 工具集在二期。
@@ -33,17 +57,23 @@ npm run build   # 生产构建
 ## 架构
 
 ```
-app/            Next.js App Router 页面（画布工作台三栏）
-lib/types.ts    数据合同：Project → CanvasDocument 节点/边/take/报价/账
-lib/demo.ts     内置演示集（一集全链路种子数据）
-lib/gates.ts    质量门校验器 + 时长折算
-lib/compiler.ts 双协议提示词编译器 + SRT 生成
-lib/providers.ts 供应商适配接口 / Mock / BYOK 骨架
-lib/project.ts  过期传导 / 报价 / 幂等执行 / 用量账
-tests/          vitest 核心测试
+app/              Next.js App Router 页面（画布工作台三栏）+ app/api/* REST 路由
+lib/types.ts      数据合同：Project → Episode 节点/边/take/报价/账
+lib/demo.ts       内置演示集（一集全链路种子数据）
+lib/gates.ts      质量门校验器 + 时长折算
+lib/compiler.ts   双协议提示词编译器 + SRT 生成
+lib/providers.ts  报价价目 + 前端 Mock 骨架（服务端适配器在 lib/server/adapters/）
+lib/project.ts    过期传导 / 报价 / 幂等执行 / 用量账
+lib/api-client.ts 前端类型化 API 客户端（全部端点 + ApiError + 任务轮询）
+lib/server/       服务端：store（JSON 持久化/脱敏）/ tasks（任务系统）/
+                  adapters（供应商适配器）/ errors（错误分类）/ http（统一响应）
+API.md            服务接口文档
+openapi.yaml      OpenAPI 3.1 规格
+tests/            vitest 测试（核心/API/适配器/api-client）
 ```
 
-单机与云端同一套代码两种部署是设计目标；MVP 为单机版（localStorage 持久化 + JSON 导出），
+单机与云端同一套代码两种部署是设计目标；MVP 为自托管版（服务端 JSON 文件持久化
+`ICD_DATA_DIR` + REST API + JSON 导入导出），
 云端版（Postgres/对象存储/任务队列/权限）在路线图二期。
 
 ## 路线图
