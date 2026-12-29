@@ -177,6 +177,8 @@ export interface Episode {
 
 export interface Project {
   id: string;
+  /** 归属用户 id（多用户隔离）；无主项目由首个注册用户（管理员）接管 */
+  ownerId?: string;
   title: string;
   meta: { genre: string; episodes: number; episodeSeconds: number; aspect: string; style: string; budget: number };
   novel: { text: string; chapters: number };

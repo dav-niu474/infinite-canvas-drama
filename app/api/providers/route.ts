@@ -4,6 +4,7 @@ import {
   type ProviderSecret, type SanitizedProvider,
 } from "@/lib/server/store";
 import { ADAPTERS } from "@/lib/server/adapters/index";
+import { requireAdmin } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -27,8 +28,8 @@ async function mergedProviders(): Promise<SanitizedProvider[]> {
   return list;
 }
 
-export async function GET() {
-  return handle(async () => ok(await mergedProviders()));
+export async function GET(req: Request) {
+  return handle(async () => { await requireAdmin(req); return ok(await mergedProviders()); });
 }
 
 /**
@@ -38,6 +39,7 @@ export async function GET() {
  */
 export async function PUT(req: Request) {
   return handle(async () => {
+    await requireAdmin(req);
     const body = await parseBody(req);
     const items: any[] = Array.isArray(body.providers) ? body.providers
       : Array.isArray(body.items) ? body.items : [body];

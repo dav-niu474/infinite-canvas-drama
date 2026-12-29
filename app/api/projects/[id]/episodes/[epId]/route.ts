@@ -1,13 +1,15 @@
 import { handle, notFound, ok, parseBody, routeParams } from "@/lib/server/http";
 import { ensureEpisodes, getProjectRaw, updateProject } from "@/lib/server/store";
+import { requireProjectAccess } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ id: string; epId: string }> };
 
-export async function GET(_req: Request, ctx: Ctx) {
+export async function GET(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id, epId } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const project = await getProjectRaw(id);
     if (!project) throw notFound("项目");
     ensureEpisodes(project);
@@ -21,6 +23,7 @@ export async function GET(_req: Request, ctx: Ctx) {
 export async function PATCH(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id, epId } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const body = await parseBody(req);
     const ep = await updateProject(id, (p) => {
       ensureEpisodes(p);

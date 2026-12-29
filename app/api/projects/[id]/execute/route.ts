@@ -1,6 +1,7 @@
 import { badRequest, handle, ok, parseBody, routeParams } from "@/lib/server/http";
 import { executePipeline, executeStage } from "@/lib/server/engine";
 import type { StageId } from "@/lib/server/prompts";
+import { requireProjectAccess } from "@/lib/server/auth";
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
 /**
@@ -11,6 +12,7 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function POST(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const body = await parseBody(req);
     if (body.pipeline) {
       return ok(await executePipeline(id, { episodeIndex: body.episodeIndex, stages: body.stages }));

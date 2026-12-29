@@ -56,13 +56,19 @@ curl https://infinite-canvas-drama.<你的子域>.workers.dev/api/health
 | `ICD_STORAGE` | `kv`（wrangler.jsonc vars 已设）/ `d1` / `memory` / `file` |
 | `ICD_DATA_DIR` | 仅 `file` 后端，默认 `./data` |
 | 供应商 Key | 不走 env，在应用「供应商配置」页填，存进 Db 文档（KV/D1） |
+| `SESSION_SECRET` | **必填**，登录会话签名密钥（Worker secret，流水线自动上传）；改它全部会话失效 |
+| `ICD_ADMIN_PASSWORD` | **必填**，预置管理员 `dada` 初始密码（Worker secret）；首次启动自动创建，改密后失效 |
+| `ICD_ALLOW_REGISTER` | 公开注册默认关，`true` 才开放（账号由管理员在账号页分配） |
+| `ICD_BASIC_AUTH_PASSWORD` | 可选 Basic Auth 外层门禁，默认关 |
 
 ## 安全（重要）
 
-- 本应用目前**没有登录鉴权**，谁打开链接谁就能改项目、看账本、触发任务（花你的供应商额度）。上线前至少二选一：
-  - Cloudflare Access（Zero Trust）给 workers.dev 域名或自定义域名加邮箱/SSO 门禁；
-  - 自定义域名 + Access 策略只放行你自己。
-- Key 只存服务端存储、接口不回显；但能访问应用的人能用已配 Key 发起生成，所以访问控制是底线。
+- 应用自带登录系统：管理员 `dada` 由 `ICD_ADMIN_PASSWORD` 预置并接管演示项目《渡口》，
+  项目按用户隔离，供应商配置仅管理员，未登录 API 一律 401、页面跳登录页。
+  部署后用 `dada` + 初始密码登录，到账号页改密并分配其他账号；公开注册默认关闭。
+- 可选再加一层：`ICD_BASIC_AUTH_PASSWORD`（Basic Auth）或 Cloudflare Access。
+- Key 只存服务端存储、接口不回显；普通用户能用已配供应商发起生成（花管理员额度），
+  开放注册前想清楚。
 
 ## Workers 运行时注意事项
 

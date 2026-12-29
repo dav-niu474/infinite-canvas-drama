@@ -12,12 +12,14 @@ import { POST as rollbackPOST } from "@/app/api/nodes/[id]/versions/rollback/rou
 import { POST as nestedRegenPOST } from "@/app/api/projects/[id]/nodes/[nodeId]/regenerate/route";
 import { GET as ledgerGET } from "@/app/api/projects/[id]/ledger/route";
 import { __resetStoreForTests } from "@/lib/server/store";
+import { setupAdminCookie } from "./auth-helper";
 
 let dataDir: string;
+let cookie = "";
 function req(method: string, url: string, body?: unknown): Request {
   return new Request(`http://test${url}`, {
     method,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), Cookie: cookie },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
@@ -33,6 +35,7 @@ beforeAll(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "icd-regen-test-"));
   process.env.ICD_DATA_DIR = dataDir;
   await __resetStoreForTests();
+  cookie = await setupAdminCookie();
 });
 afterAll(async () => {
   await __resetStoreForTests();

@@ -2,14 +2,16 @@ import { handle, notFound, ok, parseBody, routeParams } from "@/lib/server/http"
 import {
   deleteProject, getProject, sanitizeProject, syncEpisodeCount, updateProject,
 } from "@/lib/server/store";
+import { requireProjectAccess } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function GET(_req: Request, ctx: Ctx) {
+export async function GET(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const project = await getProject(id);
     if (!project) throw notFound("项目");
     return ok(project);
@@ -20,6 +22,7 @@ export async function GET(_req: Request, ctx: Ctx) {
 export async function PATCH(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const body = await parseBody(req);
     const project = await updateProject(id, (p, db) => {
       if (typeof body.title === "string" && body.title.trim()) p.title = body.title;
@@ -38,9 +41,10 @@ export async function PATCH(req: Request, ctx: Ctx) {
   });
 }
 
-export async function DELETE(_req: Request, ctx: Ctx) {
+export async function DELETE(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     if (!(await deleteProject(id))) throw notFound("项目");
     return ok({ deleted: true, id });
   });

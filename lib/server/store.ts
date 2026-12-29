@@ -7,6 +7,7 @@ import type {
 } from "../types";
 import { uid } from "../types";
 import type { Task } from "./tasks";
+import type { UserRecord } from "./auth";
 import {
   DEFAULT_ENGINE_CONFIG, defaultRouting,
   type EngineConfig, type ProviderInstance, type RoutingConfig, type UsageEvent,
@@ -33,6 +34,7 @@ export interface ProviderSecret {
 }
 
 export interface Db {
+  users: UserRecord[];
   projects: Project[];
   tasks: Task[];
   providerSecrets: Record<string, ProviderSecret>;
@@ -159,6 +161,7 @@ export function normalizeProject(raw: any): Project {
   }));
   const project: Project = {
     id: String(raw.id || uid("project")),
+    ownerId: typeof raw.ownerId === "string" && raw.ownerId ? raw.ownerId : undefined,
     title: String(raw.title ?? "未命名项目"),
     meta,
     novel: {
@@ -257,7 +260,7 @@ async function writeAtomic(db: Db): Promise<void> {
 
 function seedDb(): Db {
   const demo = normalizeProject(demoProject());
-  return { projects: [demo], tasks: [], providerSecrets: {}, providerInstances: [], routing: defaultRouting(), usageEvents: [], promptTemplates: {}, engineConfig: { ...DEFAULT_ENGINE_CONFIG } };
+  return { users: [], projects: [demo], tasks: [], providerSecrets: {}, providerInstances: [], routing: defaultRouting(), usageEvents: [], promptTemplates: {}, engineConfig: { ...DEFAULT_ENGINE_CONFIG } };
 }
 
 /** 加载时修复：running 任务标 interrupted 可重试；项目补 episodes；遗留明文 Key 迁入 providerSecrets */
@@ -272,7 +275,9 @@ function repairOnLoad(db: Db): boolean {
       changed = true;
     }
   }
+  const firstAdmin = db.users.find((u) => u.role === "admin") ?? db.users[0];
   for (const p of db.projects) {
+    if (!p.ownerId && firstAdmin) { p.ownerId = firstAdmin.id; changed = true; }
     if (ensureEpisodes(p)) changed = true;
     for (const cfg of p.providers ?? []) {
       if (cfg.apiKey) {
@@ -299,6 +304,7 @@ export async function loadDb(): Promise<Db> {
       if (raw === null) throw Object.assign(new Error("empty store"), { code: "ENOENT" });
       const parsed = JSON.parse(raw);
       db = {
+        users: Array.isArray(parsed.users) ? parsed.users : [],
         projects: Array.isArray(parsed.projects) ? parsed.projects : [],
         tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
         providerSecrets: parsed.providerSecrets && typeof parsed.providerSecrets === "object"
@@ -311,7 +317,7 @@ export async function loadDb(): Promise<Db> {
           ? parsed.promptTemplates : {},
         engineConfig: { ...DEFAULT_ENGINE_CONFIG, ...(parsed.engineConfig ?? {}) },
       };
-      if (db.projects.length === 0) { db = { ...seedDb(), tasks: db.tasks, providerSecrets: db.providerSecrets, providerInstances: db.providerInstances, routing: db.routing, usageEvents: db.usageEvents, promptTemplates: db.promptTemplates, engineConfig: db.engineConfig }; seeded = true; }
+      if (db.projects.length === 0) { db = { ...seedDb(), users: db.users, tasks: db.tasks, providerSecrets: db.providerSecrets, providerInstances: db.providerInstances, routing: db.routing, usageEvents: db.usageEvents, promptTemplates: db.promptTemplates, engineConfig: db.engineConfig }; seeded = true; }
     } catch (e: any) {
       if (e?.code !== "ENOENT" && !(e instanceof SyntaxError)) throw e;
       db = seedDb();
@@ -371,9 +377,11 @@ export async function __resetStoreForTests(): Promise<void> {
 
 /* ---------------- CRUD ---------------- */
 
-export async function listProjects(): Promise<SanitizedProject[]> {
+export async function listProjects(ownerId?: string): Promise<SanitizedProject[]> {
   const db = await readDb();
-  return db.projects.map((p) => sanitizeProject(p, db.providerSecrets));
+  return db.projects
+    .filter((p) => ownerId === undefined || p.ownerId === ownerId)
+    .map((p) => sanitizeProject(p, db.providerSecrets));
 }
 
 export async function getProject(id: string): Promise<SanitizedProject | null> {
@@ -388,8 +396,9 @@ export async function getProjectRaw(id: string): Promise<Project | null> {
   return db.projects.find((x) => x.id === id) ?? null;
 }
 
-export async function insertProject(raw: any): Promise<SanitizedProject> {
+export async function insertProject(raw: any, ownerId?: string): Promise<SanitizedProject> {
   const project = normalizeProject(raw);
+  if (ownerId) project.ownerId = ownerId;
   return updateDb((db) => {
     if (db.projects.some((p) => p.id === project.id)) {
       throw codedError("conflict", `项目 id 已存在：${project.id}`, 409);

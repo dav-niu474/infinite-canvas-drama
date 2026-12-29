@@ -1,18 +1,47 @@
 import { NextRequest, NextResponse } from "next/server";
+import { SESSION_COOKIE, verifySessionToken } from "@/lib/server/session";
 
-// Cloudflare Access 未开通时的门禁：设置 ICD_BASIC_AUTH_PASSWORD 后全站 Basic Auth。
-// 本地未设置时不启用，避免影响开发。
-export function middleware(req: NextRequest) {
-  const password = process.env.ICD_BASIC_AUTH_PASSWORD;
-  if (!password) return NextResponse.next();
-  const user = process.env.ICD_BASIC_AUTH_USER || "dada";
-  const auth = req.headers.get("authorization") || "";
-  const expected = "Basic " + btoa(`${user}:${password}`);
-  if (auth === expected) return NextResponse.next();
-  return new NextResponse("Authentication required", {
-    status: 401,
-    headers: { "WWW-Authenticate": 'Basic realm="infinite-canvas-drama"' },
-  });
+/**
+ * 全站门禁（两层）：
+ * 1. 可选 Basic Auth 外层门禁：设置 ICD_BASIC_AUTH_PASSWORD 后启用，默认关。
+ * 2. 登录会话：除公开路径外，API 未登录返回 401 JSON，页面跳 /login。
+ *    middleware 只验签名+过期（不查库）；API 路由层再 requireUser 查用户存在性
+ *    与项目归属，纵深防御。
+ * 公开路径：/login、/register、/api/auth/*、/api/health（最小健康信息）。
+ */
+const PUBLIC_PATHS = ["/login", "/register", "/api/health"];
+
+export async function middleware(req: NextRequest) {
+  const { pathname } = req.nextUrl;
+
+  const basicPassword = process.env.ICD_BASIC_AUTH_PASSWORD;
+  if (basicPassword) {
+    const user = process.env.ICD_BASIC_AUTH_USER || "dada";
+    const expected = "Basic " + btoa(`${user}:${basicPassword}`);
+    if ((req.headers.get("authorization") || "") !== expected) {
+      return new NextResponse("Authentication required", {
+        status: 401,
+        headers: { "WWW-Authenticate": 'Basic realm="infinite-canvas-drama"' },
+      });
+    }
+  }
+
+  if (PUBLIC_PATHS.includes(pathname) || pathname.startsWith("/api/auth/")) {
+    return NextResponse.next();
+  }
+
+  const payload = await verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value).catch(() => null);
+  if (payload) return NextResponse.next();
+
+  if (pathname.startsWith("/api/")) {
+    return NextResponse.json(
+      { error: { code: "unauthorized", message: "未登录或会话已过期，请重新登录" } },
+      { status: 401 },
+    );
+  }
+  const loginUrl = new URL("/login", req.url);
+  loginUrl.searchParams.set("next", pathname);
+  return NextResponse.redirect(loginUrl);
 }
 
-export const config = { matcher: "/((?!_next/static|favicon.ico).*)" };
+export const config = { matcher: "/((?!_next/static|_next/image|favicon.ico).*)" };

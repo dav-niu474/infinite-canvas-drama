@@ -1,5 +1,6 @@
 import { handle, ok, parseBody, routeParams } from "@/lib/server/http";
 import { approveQuote } from "@/lib/server/tasks";
+import { requireProjectAccess } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,7 @@ type Ctx = { params: Promise<{ id: string; quoteId: string }> };
 export async function POST(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id, quoteId } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const body = await parseBody(req);
     const result = await approveQuote(id, quoteId, {
       providerId: body.providerId, wait: !!body.wait,

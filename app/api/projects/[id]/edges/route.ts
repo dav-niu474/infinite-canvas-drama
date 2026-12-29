@@ -2,6 +2,7 @@ import { badRequest, handle, notFound, ok, parseBody, query, routeParams } from 
 import { getProjectRaw, updateProject } from "@/lib/server/store";
 import type { CanvasEdge, RefRole } from "@/lib/types";
 import { uid } from "@/lib/types";
+import { requireProjectAccess } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -12,9 +13,10 @@ const ROLES: RefRole[] = [
   "first-frame", "last-frame", "voice", "blocking", "upstream", "structure",
 ];
 
-export async function GET(_req: Request, ctx: Ctx) {
+export async function GET(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const project = await getProjectRaw(id);
     if (!project) throw notFound("项目");
     return ok(project.edges);
@@ -25,6 +27,7 @@ export async function GET(_req: Request, ctx: Ctx) {
 export async function POST(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const body = await parseBody(req);
     const role = (body.role ?? "upstream") as RefRole;
     if (!ROLES.includes(role)) throw badRequest(`未知连线角色 ${String(body.role)}`, "invalid_role");
@@ -50,6 +53,7 @@ export async function POST(req: Request, ctx: Ctx) {
 export async function DELETE(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const edgeId = query(req).get("edgeId");
     if (!edgeId) throw badRequest("缺少 edgeId 查询参数");
     await updateProject(id, (p) => {

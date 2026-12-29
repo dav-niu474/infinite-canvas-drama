@@ -11,7 +11,8 @@
 
 - 部署前门禁与 CI 相同，lint/test 不过不部署。
 - 部署并发串行排队，不会互相覆盖。
-- 健康检查：200 通过；若站点开了 Basic Auth 门禁且未配密码 Secret，401 视为存活（见下）。
+- 健康检查：`/api/health` 必须 200、未登录访问 `/api/projects` 必须 401（登录门禁生效），两项都过才算部署成功。
+- 必填 Secrets 没填齐之前，部署 workflow 只在 run 摘要里提示缺哪个、直接跳过，不报失败、不发失败邮件。
 
 ## 一次性配置（仓库管理员做一次）
 
@@ -36,12 +37,15 @@ GitHub 仓库 → **Settings → Secrets and variables → Actions → New repos
 |---|---|
 | `CLOUDFLARE_API_TOKEN` | 上一步的 token |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Account ID |
-| `ICD_BASIC_AUTH_PASSWORD`（可选） | 与 Worker 上同名变量一致时，健康检查做真实 200 校验；不填则 401 视为存活 |
+| `SESSION_SECRET`（必填） | 登录会话签名密钥：自己定一串长随机字符串（如密码管理器生成 32+ 位）；部署时随代码上传为 Worker secret。不填流水线跳过部署。**改它会让所有已登录会话失效** |
+| `ICD_ADMIN_PASSWORD`（必填） | 预置管理员账号 `dada` 的**初始密码**，自己定一个强密码；首次启动自动创建管理员。登录后到「账号」页改密，改后此初始密码失效（再改 Secret 也不会覆盖新密码） |
+| `ICD_BASIC_AUTH_PASSWORD`（可选） | Basic Auth 外层门禁密码（用户名 `dada`），默认关；登录系统已是主门禁，想再加一层才填 |
 
 ### 3. 验证
 
 往 `main` 推任意提交，或在 **Actions → Deploy to Cloudflare → Run workflow** 手动触发；
-跑绿后在 run 摘要里看部署 URL，打开确认是最新版。
+跑绿后在 run 摘要里看部署 URL，用管理员账号 `dada` + `ICD_ADMIN_PASSWORD` 初始密码登录，
+到顶栏用户名 → 账号页修改密码；给其他人开账号也在账号页「分配账号」。公开注册默认关闭。
 
 ## 日常使用
 
@@ -53,4 +57,7 @@ GitHub 仓库 → **Settings → Secrets and variables → Actions → New repos
 ## 安全说明
 
 - Token 只存 GitHub Secrets，流水线日志不回显；权限只限 Workers/KV，不给 Zone/DNS 等无关权限。
-- 应用无登录鉴权、数据库含供应商 Key：线上必须保留访问门禁（Cloudflare Access 或 `ICD_BASIC_AUTH_PASSWORD`），流水线不会移除它。
+- 应用自带登录系统：管理员 `dada` 由 `ICD_ADMIN_PASSWORD` 预置并接管演示项目，账号由管理员在账号页分配，公开注册默认关（`ICD_ALLOW_REGISTER=true` 才开放）；项目按用户隔离，供应商配置仅管理员。数据库含供应商 Key，未登录 API 一律 401。
+- `SESSION_SECRET` 随每次部署上传为 Worker secret；缺失时跳过部署。改它 = 全部会话失效需重新登录。
+- 可选外层门禁：填 `ICD_BASIC_AUTH_PASSWORD` 后全站先过 Basic Auth 再登录；不填默认关。
+- 公开注册默认关闭；确需开放给 Worker 加环境变量 `ICD_ALLOW_REGISTER=true`。

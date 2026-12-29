@@ -1,6 +1,7 @@
 import { badRequest, conflict, handle, notFound, ok, parseBody, routeParams } from "@/lib/server/http";
 import { ensureEpisodes, getProjectRaw, normalizeNode, updateProject } from "@/lib/server/store";
 import type { NodeType } from "@/lib/types";
+import { requireProjectAccess } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -11,9 +12,10 @@ const NODE_TYPES: NodeType[] = [
   "staging", "segment", "image", "video", "voice", "editor", "qc", "text", "group",
 ];
 
-export async function GET(_req: Request, ctx: Ctx) {
+export async function GET(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const project = await getProjectRaw(id);
     if (!project) throw notFound("项目");
     return ok(project.nodes);
@@ -24,6 +26,7 @@ export async function GET(_req: Request, ctx: Ctx) {
 export async function POST(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const body = await parseBody(req);
     if (!NODE_TYPES.includes(body.type)) {
       throw badRequest(`未知节点类型 ${String(body.type)}，可用：${NODE_TYPES.join(", ")}`, "invalid_node_type");

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   api, type ProviderInstance, type ProviderTemplate, type Purpose,
-  type RoutingConfig, type UsageReport, type PromptTemplateInfo, type EngineInfo,
+  type AuthUser, type RoutingConfig, type UsageReport, type PromptTemplateInfo, type EngineInfo,
 } from "@/lib/api-client";
 
 const PURPOSE_LABEL: Record<Purpose, string> = {
@@ -15,6 +15,7 @@ const PURPOSE_LABEL: Record<Purpose, string> = {
 const PURPOSES: Purpose[] = ["text", "image", "video", "voice"];
 
 export default function ProvidersPage() {
+  const [me, setMe] = useState<AuthUser | null>(null);
   const [templates, setTemplates] = useState<ProviderTemplate[]>([]);
   const [instances, setInstances] = useState<ProviderInstance[]>([]);
   const [routing, setRouting] = useState<RoutingConfig | null>(null);
@@ -37,6 +38,10 @@ export default function ProvidersPage() {
   }, []);
 
   useEffect(() => {
+    api.me().then((r) => {
+      setMe(r.user);
+      if (r.user && r.user.role !== "admin") setNotice("供应商配置仅管理员可操作，你的账号为普通用户。");
+    }).catch(() => {});
     refresh().catch((err) => setNotice(`加载失败：${err instanceof Error ? err.message : err}`));
   }, [refresh]);
 
@@ -56,6 +61,12 @@ export default function ProvidersPage() {
         <div className="sub">渠道 / 分组 / Key / 用途 / 调用脚本 · Key 只存服务端不回显</div>
         <div className="spacer" />
         <a href="/"><button>← 回画布</button></a>
+        {me && (
+          <div className="user-menu">
+            <span className="who"><a href="/account" style={{ color: "inherit" }}><b>{me.username}</b></a>{me.role === "admin" ? " · 管理员" : ""}</span>
+            <button className="ghost" onClick={() => void api.logout().then(() => { window.location.href = "/login"; })}>退出</button>
+          </div>
+        )}
       </div>
       <div className="home" style={{ maxWidth: 1200 }}>
         {notice && <p className="notice" style={{ marginBottom: 16 }}>{notice}</p>}

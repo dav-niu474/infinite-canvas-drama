@@ -1,6 +1,7 @@
 import { badRequest, handle, ok, parseBody } from "@/lib/server/http";
 import { insertProject, normalizeProject } from "@/lib/server/store";
 import { uid } from "@/lib/types";
+import { requireUser } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(req: Request) {
   return handle(async () => {
+    const user = await requireUser(req);
     const body = await parseBody(req);
     const pkg = body.data ?? body;
     const raw = pkg.project ?? pkg;
@@ -18,10 +20,10 @@ export async function POST(req: Request) {
     }
     const project = normalizeProject(raw);
     try {
-      return ok(await insertProject(project), 201);
+      return ok(await insertProject(project, user.id), 201);
     } catch (e: any) {
       if (e?.code !== "conflict") throw e;
-      return ok(await insertProject({ ...project, id: uid("project") }), 201);
+      return ok(await insertProject({ ...project, id: uid("project") }, user.id), 201);
     }
   });
 }

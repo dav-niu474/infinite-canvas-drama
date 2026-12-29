@@ -43,8 +43,11 @@ npm start       # 生产启动（默认 http://localhost:3000）
   空库首次启动自动种子演示集；服务重启时 running 任务标 `failed(interrupted)` 可重试。
   例：`ICD_DATA_DIR=/tmp/icd-data npm start`。`PORT` 为监听端口（默认 3000）。
 - Mock 开关：无环境变量开关。用途路由默认主实例为 Mock（无需 Key、不联网、输出 `mock://...` 占位）；在 `/providers` 配置真实实例并在路由选中后即真实调用。无 Key/已禁用/未配路由明确报错（`missing_key`/`provider_disabled`/`route_not_configured`），绝不静默降档。
-- 当前无登录鉴权（单机/自托管定位）；公网部署请在反向代理层加访问控制，
-  不要暴露含 Key 的数据目录。
+- 登录系统：管理员 `dada` 由环境变量 `ICD_ADMIN_PASSWORD` 预置（首次启动自动创建、
+  接管演示项目），账号由管理员在账号页分配，公开注册默认关（`ICD_ALLOW_REGISTER=true` 开放）；
+  密码 PBKDF2 哈希，会话 cookie httpOnly 签名过期，项目按用户隔离，供应商配置仅管理员。
+  `SESSION_SECRET` 生产必填（会话签名），`ICD_BASIC_AUTH_PASSWORD` 可选外层门禁（默认关）。
+  本地开发未设 `ICD_ADMIN_PASSWORD` 时可注册首个用户成为管理员。
 
 ## 尚未实现（明说）
 

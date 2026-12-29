@@ -1,7 +1,11 @@
 name: Deploy to Cloudflare
 
 # main 推送自动部署；也可在 Actions 页手动触发。
-# 需要仓库 Secrets：CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID（见 docs/CI-CD.md）。
+# 需要仓库 Secrets（见 docs/CI-CD.md）：
+#   必填 CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、SESSION_SECRET（会话签名密钥）、
+#        ICD_ADMIN_PASSWORD（预置管理员 dada 的初始密码，首次启动自动创建）
+#   可选 ICD_BASIC_AUTH_PASSWORD（Basic Auth 外层门禁，默认关；登录系统已是主门禁）
+# SESSION_SECRET 缺失时会话无法签发，流水线直接跳过部署。
 on:
   push:
     branches: [main]
@@ -20,63 +24,98 @@ jobs:
       name: production
       url: ${{ steps.deploy.outputs.url }}
     steps:
+      # 一次性配置没做完之前，推送只给提示、不报失败，避免失败邮件刷屏。
+      - name: Preflight (required secrets)
+        id: preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          ICD_ADMIN_PASSWORD: ${{ secrets.ICD_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -z "${CLOUDFLARE_API_TOKEN}" ] && missing="${missing} CLOUDFLARE_API_TOKEN"
+          [ -z "${CLOUDFLARE_ACCOUNT_ID}" ] && missing="${missing} CLOUDFLARE_ACCOUNT_ID"
+          [ -z "${SESSION_SECRET}" ] && missing="${missing} SESSION_SECRET"
+          [ -z "${ICD_ADMIN_PASSWORD}" ] && missing="${missing} ICD_ADMIN_PASSWORD"
+          if [ -n "${missing}" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::跳过部署：仓库 Secrets 还缺${missing}（配置方法见 docs/CI-CD.md）。填好后手动 Run workflow 或再推一次即可部署。"
+            echo "⏭️ 跳过部署，缺 Secrets：${missing}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.preflight.outputs.ready == 'true'
 
       - uses: actions/setup-node@v4
+        if: steps.preflight.outputs.ready == 'true'
         with:
           node-version: 22
           cache: npm
 
       - name: Install dependencies
+        if: steps.preflight.outputs.ready == 'true'
         run: npm ci
 
       # 部署前门禁：与 CI 相同，不过不部署。
       - name: Lint (tsc --noEmit)
+        if: steps.preflight.outputs.ready == 'true'
         run: npm run lint
 
       - name: Test
+        if: steps.preflight.outputs.ready == 'true'
         run: npm test
 
       - name: Build (OpenNext for Cloudflare)
+        if: steps.preflight.outputs.ready == 'true'
         run: npm run cf:build
 
       - name: Deploy with Wrangler
         id: deploy
+        if: steps.preflight.outputs.ready == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          ICD_ADMIN_PASSWORD: ${{ secrets.ICD_ADMIN_PASSWORD }}
+          ICD_BASIC_AUTH_PASSWORD: ${{ secrets.ICD_BASIC_AUTH_PASSWORD }}
         run: |
           set -euo pipefail
-          npx wrangler deploy 2>&1 | tee deploy.log
+          # 会话密钥（必填）与可选 Basic Auth 门禁密码随代码同一操作上传为 Worker secret。
+          secrets_file="${RUNNER_TEMP}/icd-secrets.json"
+          trap 'rm -f "${secrets_file}"' EXIT
+          node -e 'const s={SESSION_SECRET:process.env.SESSION_SECRET, ICD_ADMIN_PASSWORD:process.env.ICD_ADMIN_PASSWORD}; if(process.env.ICD_BASIC_AUTH_PASSWORD) s.ICD_BASIC_AUTH_PASSWORD=process.env.ICD_BASIC_AUTH_PASSWORD; require("fs").writeFileSync(process.argv[1], JSON.stringify(s))' "${secrets_file}"
+          npx wrangler deploy --secrets-file "${secrets_file}" 2>&1 | tee deploy.log
           url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' deploy.log | head -n1 || true)"
           echo "url=${url}" >> "$GITHUB_OUTPUT"
           echo "Deployed: ${url:-unknown}" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Health check
+      - name: Health check (login gate on + health 200)
+        if: steps.preflight.outputs.ready == 'true'
         env:
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
-          # 可选 Secret：与 Worker 上的 ICD_BASIC_AUTH_PASSWORD 一致时做真实健康检查；
-          # 未配置时 401（门禁生效）也视为存活。
           ICD_BASIC_AUTH_PASSWORD: ${{ secrets.ICD_BASIC_AUTH_PASSWORD }}
         run: |
           set -euo pipefail
           if [ -z "${DEPLOY_URL}" ]; then
-            echo "::warning::未从部署输出解析到 workers.dev 地址，跳过健康检查"
-            exit 0
+            echo "::error::未从部署输出解析到 workers.dev 地址，无法验证门禁与健康状态"
+            exit 1
           fi
+          # 可选 Basic Auth 开启时带上凭据；登录门禁验证：未登录 /api/projects 必须 401
+          auth_args=()
+          [ -n "${ICD_BASIC_AUTH_PASSWORD}" ] && auth_args=(-u "dada:${ICD_BASIC_AUTH_PASSWORD}")
           for i in 1 2 3 4 5 6; do
-            if [ -n "${ICD_BASIC_AUTH_PASSWORD}" ]; then
-              code="$(curl -s -o /dev/null -w '%{http_code}' -u "dada:${ICD_BASIC_AUTH_PASSWORD}" "${DEPLOY_URL}/api/health" || true)"
-            else
-              code="$(curl -s -o /dev/null -w '%{http_code}' "${DEPLOY_URL}/api/health" || true)"
-            fi
-            echo "attempt ${i}: GET /api/health -> ${code}"
-            if [ "${code}" = "200" ]; then echo "✓ 健康检查通过"; exit 0; fi
-            if [ "${code}" = "401" ] && [ -z "${ICD_BASIC_AUTH_PASSWORD}" ]; then
-              echo "✓ 服务存活（401 为 Basic Auth 门禁；配置 ICD_BASIC_AUTH_PASSWORD Secret 可做真实检查）"
+            health="$(curl -s -o /dev/null -w '%{http_code}' "${auth_args[@]}" "${DEPLOY_URL}/api/health" || true)"
+            gate="$(curl -s -o /dev/null -w '%{http_code}' "${auth_args[@]}" "${DEPLOY_URL}/api/projects" || true)"
+            echo "attempt ${i}: /api/health -> ${health}, unauthenticated /api/projects -> ${gate}"
+            if [ "${health}" = "200" ] && [ "${gate}" = "401" ]; then
+              echo "✓ 健康检查通过且登录门禁生效（未登录 401）"
               exit 0
             fi
             sleep 10
           done
-          echo "::error::健康检查失败：${DEPLOY_URL}/api/health"
+          echo "::error::验证失败：期望 health=200、未登录 projects=401，实际 health=${health} gate=${gate}（${DEPLOY_URL}）"
           exit 1

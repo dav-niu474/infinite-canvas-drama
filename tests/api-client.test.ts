@@ -7,6 +7,7 @@ import { ApiError, createApiClient } from "@/lib/api-client";
 import { GET as confirmGatesGET, POST as confirmGatesPOST } from "@/app/api/projects/[id]/confirm-gates/route";
 import { GET as projectsGET } from "@/app/api/projects/route";
 import { __resetStoreForTests } from "@/lib/server/store";
+import { setupAdminCookie } from "./auth-helper";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -71,16 +72,19 @@ describe("lib/api-client 类型化封装", () => {
 
 describe("confirm-gates 端点", () => {
   let dataDir: string;
+  let cookie = "";
   const ctx = { params: Promise.resolve({ id: "demo-dukou" }) };
   const req = (body: unknown) => new Request("http://test/api/projects/demo-dukou/confirm-gates", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify(body),
   });
+  const getReq = () => new Request("http://test", { headers: { Cookie: cookie } });
 
   beforeAll(async () => {
     dataDir = mkdtempSync(path.join(tmpdir(), "icd-confirm-gates-test-"));
     process.env.ICD_DATA_DIR = dataDir;
     await __resetStoreForTests();
-    await projectsGET(); // 触发种子 demo 项目
+    cookie = await setupAdminCookie(); // 首个用户=管理员，接管种子 demo 项目
+    await projectsGET(getReq());
   });
   afterAll(async () => {
     await __resetStoreForTests();
@@ -89,7 +93,7 @@ describe("confirm-gates 端点", () => {
   });
 
   it("GET 列表 → POST 设置 approved 写 approvedAt → 取消清除", async () => {
-    const list = (await (await confirmGatesGET(new Request("http://test"), ctx)).json()).data;
+    const list = (await (await confirmGatesGET(getReq(), ctx)).json()).data;
     expect(list.map((g: any) => g.id)).toEqual(["skeleton", "anchor", "quote", "final-review"]);
 
     const approved = (await (await confirmGatesPOST(req({ gateId: "skeleton", approved: true }), ctx)).json()).data;
@@ -106,7 +110,7 @@ describe("confirm-gates 端点", () => {
     const bad = await confirmGatesPOST(req({ gateId: "nope", approved: true }), ctx);
     expect(bad.status).toBe(400);
     expect((await bad.json()).error.code).toBe("invalid_gate");
-    const missing = await confirmGatesGET(new Request("http://test"),
+    const missing = await confirmGatesGET(getReq(),
       { params: Promise.resolve({ id: "no-such" }) });
     expect(missing.status).toBe(404);
   });

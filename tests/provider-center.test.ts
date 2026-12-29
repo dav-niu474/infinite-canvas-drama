@@ -15,6 +15,7 @@ import {
 } from "@/lib/server/provider-center";
 import { ExecutionQueue } from "@/lib/server/queue";
 import { __resetStoreForTests, readDb, updateDb } from "@/lib/server/store";
+import { setupAdminCookie } from "./auth-helper";
 import { createTask, runTask } from "@/lib/server/tasks";
 import { usageReport } from "@/lib/server/usage";
 import { GET as templatesGET } from "@/app/api/provider-templates/route";
@@ -22,8 +23,9 @@ import { GET as routingGET, PUT as routingPUT } from "@/app/api/routing/route";
 import { POST as executePOST } from "@/app/api/projects/[id]/execute/route";
 
 let dataDir: string;
+let cookie = "";
 const req = (method: string, url: string, body?: unknown) => new Request(`http://test${url}`, {
-  method, headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+  method, headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), Cookie: cookie },
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 const ctx = <T extends Record<string, string>>(params: T) => ({ params: Promise.resolve(params) });
@@ -32,6 +34,7 @@ beforeAll(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "icd-pc-"));
   process.env.ICD_DATA_DIR = dataDir;
   await __resetStoreForTests();
+  cookie = await setupAdminCookie();
 });
 afterAll(async () => {
   await __resetStoreForTests();
@@ -100,7 +103,7 @@ describe("新供应商适配器请求构造", () => {
 
 describe("供应商配置中心", () => {
   it("模板接口 + 实例 CRUD + Key 不回显 + 路由校验", async () => {
-    const templates = (await (await templatesGET()).json()).data;
+    const templates = (await (await templatesGET(req("GET", "/api/provider-templates"))).json()).data;
     expect(templates.some((t: any) => t.id === "seedance")).toBe(true);
 
     const inst = await createInstance({
@@ -124,7 +127,7 @@ describe("供应商配置中心", () => {
     });
     expect(routing.text.primaryInstanceId).toBe(inst.id);
 
-    const routingRes = await routingGET();
+    const routingRes = await routingGET(req("GET", "/api/routing"));
     expect((await routingRes.json()).data.text.primaryInstanceId).toBe(inst.id);
     const putRes = await routingPUT(req("PUT", "/api/routing", { text: { primaryInstanceId: "mock" } }));
     expect(putRes.status).toBe(200);

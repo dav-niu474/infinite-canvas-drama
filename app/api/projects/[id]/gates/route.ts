@@ -1,6 +1,7 @@
 import { handle, notFound, ok, routeParams } from "@/lib/server/http";
 import { getProjectRaw, updateProject } from "@/lib/server/store";
 import { runGates } from "@/lib/gates";
+import { requireProjectAccess } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -23,10 +24,18 @@ async function gatesFor(id: string) {
   };
 }
 
-export async function POST(_req: Request, ctx: Ctx) {
-  return handle(async () => ok(await gatesFor((await routeParams(ctx)).id)));
+export async function POST(req: Request, ctx: Ctx) {
+  return handle(async () => {
+    const { id } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
+    return ok(await gatesFor(id));
+  });
 }
 
-export async function GET(_req: Request, ctx: Ctx) {
-  return handle(async () => ok(await gatesFor((await routeParams(ctx)).id)));
+export async function GET(req: Request, ctx: Ctx) {
+  return handle(async () => {
+    const { id } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
+    return ok(await gatesFor(id));
+  });
 }

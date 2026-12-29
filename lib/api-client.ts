@@ -291,7 +291,17 @@ export interface PollOptions {
 
 type FetchFn = typeof fetch;
 
+export interface AuthUser { id: string; username: string; role: "admin" | "user"; createdAt: string }
+export interface MeInfo { user: AuthUser | null; allowRegister: boolean; hasUsers: boolean }
+
 export interface ApiClient {
+  me(): Promise<MeInfo>;
+  login(username: string, password: string): Promise<{ user: AuthUser }>;
+  register(username: string, password: string): Promise<{ user: AuthUser }>;
+  logout(): Promise<{ loggedOut: boolean }>;
+  listUsers(): Promise<AuthUser[]>;
+  createUser(username: string, password: string, role?: "admin" | "user"): Promise<{ user: AuthUser }>;
+  changePassword(currentPassword: string, newPassword: string): Promise<{ changed: boolean }>;
   health(): Promise<HealthInfo>;
   listProjects(): Promise<SanitizedProject[]>;
   createProject(input: CreateProjectInput | Project): Promise<SanitizedProject>;
@@ -396,6 +406,10 @@ export function createApiClient(baseUrl = "", fetchFn: FetchFn = (...a) => fetch
       try { parsed = JSON.parse(text); } catch { /* 非 JSON 响应按错误处理 */ }
     }
     if (!res.ok) {
+      // 会话过期/未登录：跳登录页（auth 端点本身除外，避免登录页死循环）
+      if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/api/auth/")) {
+        window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+      }
       const err = (parsed as { error?: { code?: string; message?: string } } | null)?.error;
       throw new ApiError(
         err?.code ?? `http_${res.status}`,
@@ -433,6 +447,14 @@ export function createApiClient(baseUrl = "", fetchFn: FetchFn = (...a) => fetch
 
   const client: ApiClient = {
     health: () => request("GET", "/api/health"),
+    me: () => request("GET", "/api/auth/me"),
+    login: (username, password) => request("POST", "/api/auth/login", { username, password }),
+    register: (username, password) => request("POST", "/api/auth/register", { username, password }),
+    logout: () => request("POST", "/api/auth/logout"),
+    listUsers: () => request("GET", "/api/auth/users"),
+    createUser: (username, password, role) => request("POST", "/api/auth/users", { username, password, role }),
+    changePassword: (currentPassword, newPassword) =>
+      request("POST", "/api/auth/change-password", { currentPassword, newPassword }),
     listProjects: () => request("GET", "/api/projects"),
     createProject: (input) => request("POST", "/api/projects", input),
     importProject: (pkg) => request("POST", "/api/projects/import", pkg),

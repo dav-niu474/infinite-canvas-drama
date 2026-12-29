@@ -1,9 +1,11 @@
 import { handle, ok, parseBody } from "@/lib/server/http";
 import { executionQueue } from "@/lib/server/queue";
 import { readDb, updateDb } from "@/lib/server/store";
+import { requireAdmin } from "@/lib/server/auth";
 export const dynamic = "force-dynamic";
-export async function GET() {
+export async function GET(req: Request) {
   return handle(async () => {
+    await requireAdmin(req);
     const db = await readDb();
     return ok({ config: db.engineConfig, queue: executionQueue.stats() });
   });
@@ -11,6 +13,7 @@ export async function GET() {
 /** 引擎配置：{ globalConcurrency?, defaultTimeoutMs?, defaultMaxRetries? } */
 export async function PUT(req: Request) {
   return handle(async () => {
+    await requireAdmin(req);
     const body = await parseBody(req);
     const config = await updateDb((db) => {
       if (body.globalConcurrency !== undefined) db.engineConfig.globalConcurrency = Math.max(1, Number(body.globalConcurrency) || 1);

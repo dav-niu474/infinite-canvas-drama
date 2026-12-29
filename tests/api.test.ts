@@ -30,14 +30,16 @@ import { DELETE as providerDELETE } from "@/app/api/providers/[id]/route";
 import { GET as exportGET } from "@/app/api/projects/[id]/export/route";
 import { GET as srtGET } from "@/app/api/projects/[id]/export/srt/route";
 import { __resetStoreForTests, updateTask } from "@/lib/server/store";
+import { setupAdminCookie } from "./auth-helper";
 import { createTask, runTask } from "@/lib/server/tasks";
 
 let dataDir: string;
+let cookie = "";
 
 function req(method: string, url: string, body?: unknown): Request {
   return new Request(`http://test${url}`, {
     method,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), Cookie: cookie },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
@@ -63,6 +65,7 @@ beforeAll(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "icd-api-test-"));
   process.env.ICD_DATA_DIR = dataDir;
   await __resetStoreForTests();
+  cookie = await setupAdminCookie();
 });
 
 afterAll(async () => {
@@ -75,7 +78,7 @@ describe("数据层 + 任务系统 + REST API", () => {
   it("health 与空库种子：demo 项目 + episodes（ep1 关联现有节点）", async () => {
     const health = await data(await healthGET());
     expect(health.status).toBe("ok");
-    const projects = await data(await projectsGET());
+    const projects = await data(await projectsGET(req("GET", "/api/projects")));
     const demo = projects.find((p: any) => p.id === "demo-dukou");
     expect(demo).toBeTruthy();
     expect(demo.episodes).toHaveLength(60);
@@ -308,7 +311,7 @@ describe("数据层 + 任务系统 + REST API", () => {
     expect(putRes.status).toBe(200);
     expect(putText).not.toContain(secret);
 
-    const listRes = await providersGET();
+    const listRes = await providersGET(req("GET", "/api/providers"));
     const listText = await listRes.text();
     expect(listText).not.toContain(secret);
     const list = JSON.parse(listText).data;
@@ -329,7 +332,7 @@ describe("数据层 + 任务系统 + REST API", () => {
       req("DELETE", "/api/providers/seedance"), ctx({ id: "seedance" }),
     ));
     expect(deleted.deleted).toBe(true);
-    const after = await data(await providersGET());
+    const after = await data(await providersGET(req("GET", "/api/providers")));
     expect(after.find((p: any) => p.id === "seedance").hasKey).toBe(false);
   });
 

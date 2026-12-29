@@ -1,6 +1,7 @@
 import { handle, notFound, ok, parseBody, routeParams } from "@/lib/server/http";
 import { getProjectRaw, updateDb } from "@/lib/server/store";
 import { markDownstreamStale } from "@/lib/project";
+import { requireProjectAccess } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -8,9 +9,10 @@ type Ctx = { params: Promise<{ id: string; nodeId: string }> };
 
 const ASSET_TYPES = ["character", "scene", "prop"];
 
-export async function GET(_req: Request, ctx: Ctx) {
+export async function GET(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id, nodeId } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const project = await getProjectRaw(id);
     if (!project) throw notFound("项目");
     const node = project.nodes.find((n) => n.id === nodeId);
@@ -26,6 +28,7 @@ export async function GET(_req: Request, ctx: Ctx) {
 export async function PATCH(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id, nodeId } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     const body = await parseBody(req);
     const node = await updateDb((db) => {
       const idx = db.projects.findIndex((p) => p.id === id);
@@ -59,9 +62,10 @@ export async function PATCH(req: Request, ctx: Ctx) {
 }
 
 /** 删节点：连带删除相关连线与集内引用 */
-export async function DELETE(_req: Request, ctx: Ctx) {
+export async function DELETE(req: Request, ctx: Ctx) {
   return handle(async () => {
     const { id, nodeId } = await routeParams(ctx);
+    await requireProjectAccess(req, id);
     await updateDb((db) => {
       const project = db.projects.find((p) => p.id === id);
       if (!project) throw notFound("项目");

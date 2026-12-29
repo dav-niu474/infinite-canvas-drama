@@ -6,12 +6,13 @@ info:
     无限画布短剧台服务接口：项目/集/节点/连线/资产/确认门/质量门/报价/生成任务/take/账本/供应商/导入导出。
     成功响应统一 {data} 包装（export 与 export/srt 为文件下载，返回裸内容）；
     错误统一 {error:{code,message}}。执行类端点传 wait:true 等任务跑完，否则轮询任务接口。
-    详细说明见 API.md。当前无登录鉴权（单机/自托管定位），供应商 Key 只存服务端、响应脱敏 hasKey。
+    详细说明见 API.md。登录会话 cookie 鉴权（除 /api/auth/* 与 /api/health 外未登录 401，项目按用户隔离，供应商配置仅管理员），供应商 Key 只存服务端、响应脱敏 hasKey。
 servers:
   - url: http://localhost:3000
     description: 本地默认
 tags:
   - { name: health, description: 健康检查 }
+  - { name: auth, description: 注册/登录/会话 }
   - { name: projects, description: 项目与导入导出 }
   - { name: episodes, description: 集 }
   - { name: nodes, description: 节点与 take }
@@ -23,10 +24,62 @@ tags:
   - { name: providers, description: 供应商配置 }
   - { name: engine, description: 配置中心与执行引擎 }
 paths:
+  /api/auth/register:
+    post:
+      tags: [auth]
+      summary: 注册（首个用户为管理员并接管演示项目；ICD_ALLOW_REGISTER=false 关闭公开注册）
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, minLength: 2, maxLength: 32 }
+                password: { type: string, minLength: 8 }
+      responses:
+        '201': { description: 注册成功，Set-Cookie 下发会话 }
+        '400': { description: 用户名/密码不合规 }
+        '403': { description: 公开注册已关闭 }
+        '409': { description: 用户名已被注册 }
+  /api/auth/login:
+    post:
+      tags: [auth]
+      summary: 登录（下发 httpOnly 签名会话 cookie，7 天过期）
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string }
+      responses:
+        '200': { description: 登录成功 }
+        '401': { description: 用户名或密码错误 }
+  /api/auth/logout:
+    post:
+      tags: [auth]
+      summary: 退出（清会话 cookie）
+      operationId: logout
+      responses:
+        '200': { description: 已退出 }
+  /api/auth/me:
+    get:
+      tags: [auth]
+      summary: 当前用户（未登录 user=null，含 allowRegister/hasUsers）
+      operationId: me
+      responses:
+        '200': { description: 当前用户信息 }
   /api/health:
     get:
       tags: [health]
-      summary: 服务状态、项目数、按状态统计的任务数
+      summary: 公开健康检查（仅状态与时间）
       operationId: getHealth
       responses:
         '200': { $ref: '#/components/responses/HealthOk' }

@@ -16,9 +16,15 @@
   HTTP 状态码见下方错误码表。`message` 是可直接展示给用户的人话。
 - **请求体**：JSON；空 body 按 `{}` 处理；非法 JSON 返回 `400 invalid_json`。
   顶层数组 body 按 `{ items: [...] }` 处理（供应商批量保存可用）。
-- **鉴权**：当前无登录鉴权（单机 / 自托管定位）。供应商 API Key 只存服务端
-  数据文件，**任何响应都不回显 Key**（`apiKey` 恒为 `""`，用 `hasKey` 表示是否已配置）。
-  公网部署前请自行在反向代理层加访问控制，不要把带 Key 的数据目录暴露出去。
+- **鉴权**：登录会话 cookie（`icd_session`，httpOnly、HMAC 签名、7 天过期）。
+  除 `/api/auth/*` 与 `/api/health` 外全部端点需登录，未登录 `401 unauthorized`；
+  项目按用户隔离（他人项目一律 404），供应商/路由/用量/引擎配置仅管理员（403）。
+  管理员 `dada` 由 `ICD_ADMIN_PASSWORD` 预置并接管演示项目，账号由管理员分配，
+  公开注册默认关（`ICD_ALLOW_REGISTER=true` 开放）。
+  供应商 API Key 只存服务端，**任何响应都不回显 Key**（`apiKey` 恒为 `""`，`hasKey` 表示是否已配置）。
+- **Auth 端点**：`POST /api/auth/register` `{username,password}`（201+Set-Cookie）、
+  `POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`（未登录 `user:null`）、
+  `GET/POST /api/auth/users`（管理员分配账号）、`POST /api/auth/change-password`（改自己的密码）。
 - **数据持久化**：JSON 文件（默认 `./data/db.json`，可用环境变量 `ICD_DATA_DIR` 改目录），
   原子写（tmp + rename）+ 串行写队列。空库首次启动自动种子载入演示集《渡口》
   （项目 id `demo-dukou`）。服务重启时处于 `running` 的任务会被标记

@@ -10,7 +10,7 @@ import { demoProject } from "@/lib/demo";
 import { compileSegment } from "@/lib/compiler";
 import {
   api, ApiError,
-  type LedgerResponse, type RegenCandidate, type SanitizedProject, type SanitizedProvider, type Task,
+  type AuthUser, type LedgerResponse, type RegenCandidate, type SanitizedProject, type SanitizedProvider, type Task,
 } from "@/lib/api-client";
 import {
   NODE_TYPE_LABEL, REF_ROLE_LABEL,
@@ -158,6 +158,8 @@ function LeadsRow({ leads, light = false }: { leads: Lead[]; light?: boolean }) 
 
 export default function Page() {
   const [view, setView] = useState<View>("home");
+  const [me, setMe] = useState<AuthUser | null>(null);
+  useEffect(() => { api.me().then((r) => setMe(r.user)).catch(() => {}); }, []);
   const [project, setProject] = useState<SanitizedProject | null>(null);
   const [projects, setProjects] = useState<SanitizedProject[]>([]);
   const [episodeId, setEpisodeId] = useState<string>("ep1");
@@ -1072,8 +1074,14 @@ export default function Page() {
           </button>
         )}
         <button disabled={!!busy || offline} onClick={() => void startDemo()}>▶ 开始演示《长安夜行人》</button>
-        <a href="/providers"><button>供应商配置</button></a>
+        {me?.role === "admin" && <a href="/providers"><button>供应商配置</button></a>}
         <button className="primary" disabled={offline} onClick={() => setShowCreate(true)}>＋ 新建项目</button>
+        {me && (
+          <div className="user-menu">
+            <span className="who"><a href="/account" style={{ color: "inherit" }}><b>{me.username}</b></a>{me.role === "admin" ? " · 管理员" : ""}</span>
+            <button className="ghost" onClick={() => void api.logout().then(() => { window.location.href = "/login"; })}>退出</button>
+          </div>
+        )}
       </header>
 
       {(apiError || offline) && (
