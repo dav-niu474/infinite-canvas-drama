@@ -24,7 +24,7 @@ import { normalizeStagingData, type StagingData } from "@/lib/staging";
 import {
   GUIDE_STEPS, PITCH_SECTIONS, STAGES, assetCostShares, benchmarkRows, buildSkeletonProject,
   assetImage, changanDemoProject, characterImage, coverForGenre, extractLeads, findFreeSlot,
-  frameImage, heroForProject, layoutStageNodes, leadsForGenre, loglineFor, pitchImpact,
+  frameImage, heroForProject, layoutStageNodes, leadsForGenre, loglineFor, nodeHeight, pitchImpact,
   pitchRisks, posterForProject, previewForNode, projectProgress,
   relationshipEdges, resolveOverlaps, sellingPoints, stageIndexForType, stripTitle,
   type EpisodeContent, type Lead, type PitchSection, type PitchSectionId,
@@ -387,14 +387,27 @@ export default function Page() {
         id: `stage-${s.id}`, type: "stage",
         position: { x: 48 + i * 308, y: 34 },
         data: { label: s.label }, draggable: false, selectable: false,
+        initialWidth: 236, initialHeight: 22,
       })),
       ...visibleNodes.map((n) => ({
         id: n.id, type: "drama", position: n.position,
         data: { node: n, genre: project.meta.genre, aspect: project.meta.aspect, projectTitle: project.title },
         selected: n.id === selectedId,
+        initialWidth: 236, initialHeight: nodeHeight(n),
       })),
     ];
   }, [project, visibleNodes, selectedId]);
+
+  const [rfNodeState, setRfNodeState] = useState<Node[]>([]);
+  useEffect(() => {
+    setRfNodeState((prev) => {
+      const byId = new Map(prev.map((n) => [n.id, n]));
+      return rfNodes.map((n) => {
+        const old = byId.get(n.id);
+        return old?.measured ? { ...n, measured: old.measured } : n;
+      });
+    });
+  }, [rfNodes]);
 
   const rfEdges: Edge[] = useMemo(() => {
     if (!project) return [];
@@ -419,16 +432,23 @@ export default function Page() {
       });
   }, [project, visibleNodes, selectedId, selectedEdgeId]);
 
+  const fitCanvas = useCallback((duration = 450) => {
+    rfRef.current?.fitView({ padding: 0.08, duration, maxZoom: 0.9 });
+  }, []);
+
   useEffect(() => {
-    if (view !== "canvas" || !project) return;
-    const key = `${project.id}:${currentEpisode?.id ?? ""}`;
+    if (view !== "canvas" || !project || visibleNodes.length === 0) return;
+    const key = `${project.id}:${currentEpisode?.id ?? ""}:${visibleNodes.length}`;
     if (fitKeyRef.current === key) return;
     fitKeyRef.current = key;
-    const t = setTimeout(() => rfRef.current?.fitView({ padding: 0.1, duration: 450 }), 60);
-    return () => clearTimeout(t);
-  }, [view, project, currentEpisode]);
+    // 节点图片/尺寸测量需要几帧：多次 fit 兜底，确保打开即全图可见
+    const timers = [0, 120, 400].map((ms) => setTimeout(() => fitCanvas(ms === 0 ? 0 : 450), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [view, project, currentEpisode, visibleNodes.length, fitCanvas]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
+    setRfNodeState((prev) => applyNodeChanges(changes, prev));
+    if (!changes.some((c) => c.type === "position")) return;
     setProject((p) => {
       if (!p) return p;
       const moved = applyNodeChanges(changes, p.nodes.map((n) => ({ id: n.id, position: n.position, data: {} })));
@@ -469,7 +489,7 @@ export default function Page() {
       const count = await persistPositions(project.id, project.nodes, layout);
       await refresh(project.id);
       fitKeyRef.current = "";
-      setTimeout(() => rfRef.current?.fitView({ padding: 0.1, duration: 450 }), 80);
+      setTimeout(() => fitCanvas(), 80);
       setNotice(count ? `已按十阶段列重排 ${count} 个节点（同列纵向避让），位置已保存到服务端。` : "画布已是阶段列布局，无需整理。");
     } catch (err) { showError(err, "整理画布失败"); } finally { setBusy(null); }
   };
@@ -1374,6 +1394,7 @@ export default function Page() {
               </select>
               <button disabled={!!busy || offline} onClick={() => void addNode()}>＋ 新增节点</button>
               <button disabled={!!busy || offline} onClick={() => void tidyCanvas()}>一键整理画布</button>
+              <button onClick={() => fitCanvas()}>适配全图</button>
               {failedTasks.length > 0 && (
                 <button disabled={!!busy || offline} onClick={() => void retryFailed()}>
                   只续跑失败段（{failedTasks.length}）
@@ -1381,8 +1402,11 @@ export default function Page() {
               )}
             </div>
             <ReactFlow
-              nodes={rfNodes} edges={rfEdges} nodeTypes={nodeTypes}
-              onInit={(inst) => { rfRef.current = inst; }}
+              nodes={rfNodeState} edges={rfEdges} nodeTypes={nodeTypes}
+              onInit={(inst) => {
+                rfRef.current = inst;
+                requestAnimationFrame(() => inst.fitView({ padding: 0.08, maxZoom: 0.9 }));
+              }}
               onNodesChange={onNodesChange} onConnect={(c) => void onConnect(c)}
               onNodeDragStop={(e, n) => void onNodeDragStop(e, n)}
               onNodeClick={(_, n) => { if (!n.id.startsWith("stage-")) { setSelectedId(n.id); setSelectedEdgeId(null); } }}
@@ -1392,13 +1416,23 @@ export default function Page() {
               onEdgesDelete={(es) => void deleteEdges(es.map((e) => e.id))}
               nodesDraggable={!offline} nodesConnectable={!offline} edgesReconnectable={false}
               selectionOnDrag panOnDrag={[1, 2]} minZoom={0.05} maxZoom={5} fitView
+              fitViewOptions={{ padding: 0.08, maxZoom: 0.9 }}
               proOptions={{ hideAttribution: true }}
             >
               <Background gap={28} color="#22252f" />
-              <Controls />
-              <MiniMap pannable zoomable
-                nodeColor={(n) => STATUS_COLOR[(n.data as { node?: CanvasNode })?.node?.status ?? "idle"] ?? "#555"} />
+              <Controls position="bottom-left" style={{ marginBottom: 72 }} />
+              <MiniMap pannable zoomable position="bottom-right"
+                style={{ width: 168, height: 108, marginBottom: 72 }}
+                bgColor="#14161d" maskColor="rgba(9,10,15,.72)"
+                maskStrokeColor="rgba(216,178,94,.55)" nodeStrokeWidth={2}
+                nodeColor={(n) => n.type === "stage" ? "transparent"
+                  : STATUS_COLOR[(n.data as { node?: CanvasNode })?.node?.status ?? "idle"] ?? "#8a8578"} />
             </ReactFlow>
+            {visibleNodes.length === 0 && (
+              <div className="canvas-empty">
+                本集还没有画布节点。点上方「＋ 新增节点」添加，或回分集页从第 1 集进入全流程画布。
+              </div>
+            )}
             <div className="process-rail">
               {STAGES.map((s, i) => (
                 <span key={s.id} style={{ display: "inline-flex", alignItems: "center" }}>

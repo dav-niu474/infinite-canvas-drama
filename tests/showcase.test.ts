@@ -61,6 +61,24 @@ describe("十阶段布局与防重叠", () => {
     const videoX = layout[p.nodes.find((n) => n.type === "video")!.id].x;
     expect(videoX).toBeGreaterThan(outlineX);
   });
+  it("演示案例《长安夜行人》第1集节点完整且布局在十列视口范围内", () => {
+    const p = changanDemoProject();
+    const ep1 = p.episodes![0];
+    const visible = p.nodes.filter((n) => ep1.nodeIds.includes(n.id));
+    expect(visible.length).toBe(p.nodes.length);
+    expect(visible.length).toBeGreaterThanOrEqual(18);
+    for (const n of visible) {
+      expect(Number.isFinite(n.position.x)).toBe(true);
+      expect(Number.isFinite(n.position.y)).toBe(true);
+      expect(n.position.x).toBeGreaterThanOrEqual(0);
+      expect(n.position.y).toBeGreaterThanOrEqual(0);
+      expect(n.position.x).toBeLessThan(48 + 10 * 308);
+    }
+    expect(hasOverlap(visible)).toBe(false);
+    // 十个阶段列都有节点，fitView 后全流程可见
+    const cols = new Set(visible.map((n) => stageIndexForType(n.type)));
+    expect(cols.size).toBe(10);
+  });
   it("resolveOverlaps 把重叠节点推开且不改 x", () => {
     const nodes = [
       { id: "a", type: "segment" as const, position: { x: 100, y: 100 } },
