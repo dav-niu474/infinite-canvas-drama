@@ -1129,8 +1129,18 @@ export default function Page() {
       {/* ---------- 项目首页片单 ---------- */}
       {view === "home" && (
         <section className="home">
-          <h2>片 单 · {projects.length} 部</h2>
-          <div className="home-sub">电影推广片单 · 点海报进分集页，企划案先定方向再开拍</div>
+          <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+            <div>
+              <h2>片 单 · {projects.length} 部</h2>
+              <div className="home-sub">电影推广片单 · 点海报进分集页，企划案先定方向再开拍</div>
+            </div>
+            <label className="ghost" title="导入项目包 JSON（服务端导入，包内 Key 自动剥离）"
+              style={{ cursor: offline ? "not-allowed" : "pointer", fontSize: 13, padding: "8px 14px", borderRadius: 999, opacity: offline ? 0.5 : 0.85 }}>
+              导入项目包
+              <input type="file" accept="application/json,.json" disabled={offline} style={{ display: "none" }}
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ""; }} />
+            </label>
+          </div>
           <div className="poster-grid">
             {projects.map((p) => {
               const leads = extractLeads(p.nodes);
@@ -1176,13 +1186,6 @@ export default function Page() {
                 </article>
               );
             })}
-          </div>
-          <div className="btn-row" style={{ marginTop: 26 }}>
-            <label className="muted" style={{ fontSize: 12 }}>
-              导入项目包 JSON（服务端导入，包内 Key 自动剥离）
-              <input type="file" accept="application/json,.json" disabled={offline} style={{ marginTop: 6, maxWidth: 340 }}
-                onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ""; }} />
-            </label>
           </div>
         </section>
       )}
@@ -1360,11 +1363,6 @@ export default function Page() {
             <div className="btn-row" style={{ marginTop: 0 }}>
               <button disabled={offline} onClick={() => void exportFile("json").catch((e) => showError(e, "导出失败"))}>导出项目 JSON</button>
               <button disabled={offline} onClick={() => void exportFile("srt").catch((e) => showError(e, "导出失败"))}>导出字幕 SRT</button>
-            </div>
-            <div style={{ marginTop: 10 }}>
-              <label className="muted" style={{ fontSize: 12 }}>导入项目包 JSON（服务端导入）</label>
-              <input type="file" accept="application/json,.json" disabled={offline}
-                onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ""; }} />
             </div>
           </aside>
 
