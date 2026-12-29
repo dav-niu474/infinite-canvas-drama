@@ -5,8 +5,8 @@ import { uid } from "./types";
 import { withDefaultSourceTags } from "./source-tags";
 
 /**
- * 展示层纯函数与内容生成器（无外部图片依赖、无随机不确定性）：
- * 封面配色 / 宣传语 / 主演提取 / 十阶段布局 / 防重叠 / 分集真实内容 / 五件套初稿 /
+ * 展示层纯函数与内容生成器（真实图片在 public/assets、无随机不确定性）：
+ * 海报/三视图/场景/道具/分镜帧映射 / 封面配色 / 宣传语 / 主演提取 / 十阶段布局 / 防重叠 / 分集真实内容 / 五件套初稿 /
  * 新建项目骨架 / 演示案例《长安夜行人》。
  * 生成内容为 Mock 初稿（界面明说），真实生成仍走服务端 API + 供应商。
  */
@@ -229,7 +229,86 @@ export function findFreeSlot(
   return { x, y };
 }
 
-/* ---------------- 节点预览占位 ---------------- */
+/* ---------------- 真实视觉资产（public/assets） ----------------
+ * 全站真实图片映射：海报按标题（渡口/长安）匹配，新建项目按题材用
+ * generic 海报或场景图；角色三视图横排整图完整显示，头像裁左三分之一。
+ * 生成仍为 Mock 时界面明说，图片为演示视觉资产，不冒充生成结果。 */
+
+export const ASSETS = {
+  posterDukou: "/assets/poster-dukou.jpg",
+  posterChangan: "/assets/poster-changan.jpg",
+  posterGeneric: "/assets/poster-generic.jpg",
+  charShenqinghe: "/assets/char-shenqinghe.jpg",
+  charLuzeming: "/assets/char-luzeming.jpg",
+  charPeixingzhi: "/assets/char-peixingzhi.jpg",
+  sceneFerry: "/assets/scene-ferry.jpg",
+  sceneChangan: "/assets/scene-changan.jpg",
+  prop: "/assets/prop-letter-plaque.jpg",
+  frames: ["/assets/frame-1.jpg", "/assets/frame-2.jpg", "/assets/frame-3.jpg"],
+} as const;
+
+/** 首页电影海报：渡口/长安按标题匹配；新建按题材用场景图或 generic 海报 */
+export function posterForProject(title: string, genre = ""): string {
+  const t = stripTitle(title ?? "");
+  if (/渡口/.test(t)) return ASSETS.posterDukou;
+  if (/长安/.test(t)) return ASSETS.posterChangan;
+  if (/古装|武侠|仙侠|历史|宫廷|悬疑|推理|犯罪|惊悚|谍战/.test(genre)) return ASSETS.sceneChangan;
+  if (/年代|情感|爱情|言情|家庭|伦理|乡村|生活/.test(genre)) return ASSETS.sceneFerry;
+  return ASSETS.posterGeneric;
+}
+
+/** 分集页/企划案横幅大图（横构图场景优先，无匹配用海报全幅裁切） */
+export function heroForProject(title: string, genre = ""): string {
+  const t = stripTitle(title ?? "");
+  if (/渡口/.test(t)) return ASSETS.sceneFerry;
+  if (/长安/.test(t)) return ASSETS.sceneChangan;
+  if (/古装|武侠|仙侠|历史|宫廷|悬疑|推理|犯罪|惊悚|谍战/.test(genre)) return ASSETS.sceneChangan;
+  if (/年代|情感|爱情|言情|家庭|伦理|乡村|生活/.test(genre)) return ASSETS.sceneFerry;
+  return ASSETS.posterGeneric;
+}
+
+const CHAR_BY_NAME: Record<string, string> = {
+  "沈青禾": ASSETS.charShenqinghe,
+  "陆则明": ASSETS.charLuzeming,
+  "裴行之": ASSETS.charPeixingzhi,
+};
+const CHAR_ROTATION = [ASSETS.charShenqinghe, ASSETS.charLuzeming, ASSETS.charPeixingzhi];
+
+/** 角色三视图整图：已知主演精确匹配，其余按姓名稳定轮换（保证每人有真实三视图） */
+export function characterImage(name: string): string {
+  const clean = cleanLeadName(name ?? "");
+  if (CHAR_BY_NAME[clean]) return CHAR_BY_NAME[clean];
+  // 女性向名字优先沈青禾图，男性向优先陆则明/裴行之图，降低违和
+  if (/雪|棠|晚|晴|满|遥| May|May|砚|棠/.test(clean)) return ASSETS.charShenqinghe;
+  if (/老|掌柜|大刘|胡|乔|韩/.test(clean)) return ASSETS.charLuzeming;
+  return CHAR_ROTATION[hashText(clean || "角色") % CHAR_ROTATION.length];
+}
+
+/** 场景空景图：按场景名关键词，其次题材 */
+export function sceneImage(sceneName = "", genre = ""): string {
+  if (/长安|夜街|巷|驿站|江湖|坊|城/.test(sceneName)) return ASSETS.sceneChangan;
+  if (/渡口|夜渡|江|船|码头|老宅|院/.test(sceneName)) return ASSETS.sceneFerry;
+  if (/古装|武侠|仙侠|历史|宫廷|悬疑|推理|犯罪|惊悚|谍战/.test(genre)) return ASSETS.sceneChangan;
+  if (/年代|情感|爱情|言情|家庭|伦理|乡村|生活/.test(genre)) return ASSETS.sceneFerry;
+  return ASSETS.posterGeneric;
+}
+
+export function propImage(): string { return ASSETS.prop; }
+
+/** 分镜/视频帧：按段号 1/2/3 轮换 frame-1/2/3 */
+export function frameImage(seed = ""): string {
+  const m = String(seed).match(/[123]/);
+  if (m) return ASSETS.frames[Number(m[0]) - 1];
+  return ASSETS.frames[hashText(String(seed) || "frame") % ASSETS.frames.length];
+}
+
+/** 资产墙图片：角色三视图 / 场景空景 / 道具特写 */
+export function assetImage(kind: string, name: string, genre = ""): string {
+  if (/角色|人物/.test(kind)) return characterImage(name);
+  if (/场景/.test(kind)) return sceneImage(name, genre);
+  if (/道具/.test(kind)) return propImage();
+  return posterForProject(name, genre);
+}
 
 const TYPE_GLYPH: Record<NodeType, string> = {
   source: "卷", outline: "纲", character: "角", scene: "景", prop: "物", script: "剧",
@@ -237,17 +316,53 @@ const TYPE_GLYPH: Record<NodeType, string> = {
   qc: "检", text: "文", group: "组",
 };
 
-export interface NodePreview { gradient: string; glyph: string; ratio: string; caption: string }
+export interface NodePreview {
+  /** 真实预览图路径（public/assets） */
+  image: string;
+  /** character 用 contain 完整三视图，其余 cover 无黑边 */
+  fit: "cover" | "contain";
+  /** cover 时的裁切焦点 */
+  position: string;
+  gradient: string; glyph: string; ratio: string; caption: string;
+}
 
 export function previewForNode(
   node: Pick<CanvasNode, "type" | "title" | "data">, genre: string, aspect = "9:16",
+  projectTitle = "",
 ): NodePreview {
   const pal = coverForGenre(genre, node.title);
   const frame = Array.isArray(node.data.shots)
     ? String((node.data.shots as { frame?: string }[])[0]?.frame ?? "") : "";
   const caption = frame
     || String(node.data.profile ?? node.data.episodeSynopsis ?? node.data.blockingSentence ?? node.title);
+  const segSeed = `${node.title} ${String(node.data.segmentId ?? "")}`;
+  let image: string;
+  let fit: "cover" | "contain" = "cover";
+  let position = "center 32%";
+  switch (node.type) {
+    case "character":
+      image = characterImage(node.title); fit = "contain"; position = "center"; break;
+    case "scene": case "staging":
+      image = sceneImage(node.title, genre); position = "center 42%"; break;
+    case "prop":
+      image = propImage(); position = "center 45%"; break;
+    case "segment": case "video": case "image":
+      image = frameImage(segSeed); position = "center 28%"; break;
+    case "script":
+      image = frameImage("1"); position = "center 30%"; break;
+    case "voice":
+      image = characterImage(String(
+        (node.data.lines as { speaker?: string }[] | undefined)?.[0]?.speaker ?? ""));
+      fit = "contain"; position = "center"; break;
+    case "editor":
+      image = frameImage("3"); position = "center 30%"; break;
+    case "qc":
+      image = frameImage("2"); position = "center 30%"; break;
+    case "source": case "outline": case "text": case "group": default:
+      image = posterForProject(projectTitle || node.title, genre); position = "center 30%"; break;
+  }
   return {
+    image, fit, position,
     gradient: coverGradient(pal),
     glyph: TYPE_GLYPH[node.type] ?? "幕",
     ratio: ["video", "segment", "image", "scene"].includes(node.type) ? aspect : "4:3",

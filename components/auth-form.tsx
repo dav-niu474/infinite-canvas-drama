@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api-client";
 
-/** 登录/注册表单：与画布同款深空灰暖金视觉。首个注册用户为管理员并接管演示项目。 */
+/** 登录/注册：海报背景 + 玻璃卡，与片单/企划案同款电影推广视觉。首个注册用户为管理员并接管演示项目。 */
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -36,6 +36,13 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const registerClosed = mode === "register" && !allowRegister;
   return (
     <main className="auth-shell">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img className="auth-bg" src="/assets/poster-dukou.jpg" alt="" draggable={false} />
+      <div className="auth-shade" />
+      <div className="auth-poster-title">
+        <div className="t">渡口</div>
+        <div className="s">一封没寄出的信，牵着两个人走过半生 · 领衔主演 沈青禾 · 陆则明</div>
+      </div>
       <form className="auth-card" onSubmit={submit}>
         <div className="brand">无限画布<em>短剧台</em></div>
         <div className="sub">小说 → 短剧一站式生产</div>

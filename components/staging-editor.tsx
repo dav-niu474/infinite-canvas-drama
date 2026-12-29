@@ -4,6 +4,7 @@ import {
   FACING_LABEL, applyPlacementMove,
   type Facing, type Placement, type StagingData,
 } from "@/lib/staging";
+import { characterImage, sceneImage } from "@/lib/showcase";
 
 const FACINGS = Object.keys(FACING_LABEL) as Facing[];
 
@@ -77,10 +78,11 @@ export function StagingEditor({ staging, onSave, onRecognize, busy }: {
           position: "relative", marginTop: 10, aspectRatio: "16 / 10", borderRadius: 12,
           border: "1px solid var(--line)", overflow: "hidden", touchAction: "none",
           background:
-            "linear-gradient(rgba(216,178,94,.05) 1px, transparent 1px)," +
-            "linear-gradient(90deg, rgba(216,178,94,.05) 1px, transparent 1px)," +
-            "radial-gradient(90% 90% at 50% 40%, #20242f, #14161c)",
-          backgroundSize: "10% 10%, 10% 10%, cover",
+            "linear-gradient(rgba(216,178,94,.07) 1px, transparent 1px)," +
+            "linear-gradient(90deg, rgba(216,178,94,.07) 1px, transparent 1px)," +
+            "linear-gradient(rgba(10,11,16,.52), rgba(10,11,16,.52))," +
+            `url(${sceneImage(draft.recognized.map((r) => r.name).join(" "))}) center 42% / cover`,
+          backgroundSize: "10% 10%, 10% 10%, cover, cover",
         }}
         onPointerMove={(e) => { if (dragging) moveTo(dragging, e.clientX, e.clientY); }}
         onPointerUp={() => setDragging(null)}
@@ -109,13 +111,12 @@ export function StagingEditor({ staging, onSave, onRecognize, busy }: {
               transform: "translate(-50%,-50%)", cursor: "grab", userSelect: "none",
               display: "flex", flexDirection: "column", alignItems: "center", gap: 2, zIndex: 2,
             }}>
-            <span style={{
-              width: 34, height: 34, borderRadius: "50%", display: "grid", placeItems: "center",
-              background: "linear-gradient(135deg,#c9a24e,#a8894a)", color: "#1a1608",
-              fontWeight: 700, fontSize: 14, border: "2px solid #14161c",
-              boxShadow: dragging === pl.who ? "0 0 0 4px rgba(216,178,94,.35)" : "none",
+            <span className="avatar" style={{
+              width: 38, height: 38,
+              boxShadow: dragging === pl.who ? "0 0 0 4px rgba(216,178,94,.45)" : "0 4px 12px rgba(0,0,0,.55)",
             }}>
-              {pl.who.slice(0, 1)}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={characterImage(pl.who)} alt={`${pl.who}头像`} draggable={false} />
             </span>
             <span style={{
               fontSize: 11, padding: "0 6px", borderRadius: 10,

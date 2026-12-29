@@ -7,7 +7,7 @@ import { SESSION_COOKIE, verifySessionToken } from "@/lib/server/session";
  * 2. 登录会话：除公开路径外，API 未登录返回 401 JSON，页面跳 /login。
  *    middleware 只验签名+过期（不查库）；API 路由层再 requireUser 查用户存在性
  *    与项目归属，纵深防御。
- * 公开路径：/login、/register、/api/auth/*、/api/health（最小健康信息）。
+ * 公开路径：/login、/register、/api/auth/*、/api/health（最小健康信息）、/assets/*（公开视觉图片，登录页海报背景需未登录可达）。
  */
 const PUBLIC_PATHS = ["/login", "/register", "/api/health"];
 
@@ -26,7 +26,7 @@ export async function middleware(req: NextRequest) {
     }
   }
 
-  if (PUBLIC_PATHS.includes(pathname) || pathname.startsWith("/api/auth/")) {
+  if (PUBLIC_PATHS.includes(pathname) || pathname.startsWith("/api/auth/") || pathname.startsWith("/assets/")) {
     return NextResponse.next();
   }
 

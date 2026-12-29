@@ -6,7 +6,8 @@ import {
   CHANGAN_EPISODES, DUKOU_EPISODES, GUIDE_STEPS, NODE_W, STAGES,
   buildSkeletonProject, changanDemoProject, coverForGenre, extractLeads,
   findFreeSlot, generateEpisodeContents, hasOverlap, layoutStageNodes,
-  loglineFor, nodeHeight, previewForNode, projectProgress, resolveOverlaps,
+  assetImage, characterImage, frameImage, heroForProject, loglineFor, nodeHeight,
+  posterForProject, previewForNode, projectProgress, resolveOverlaps, sceneImage,
   spentOf, stageIndexForType,
 } from "@/lib/showcase";
 
@@ -81,12 +82,41 @@ describe("十阶段布局与防重叠", () => {
     expect(slot.x).toBe(videos[0].position.x);
     expect(slot.y).toBeGreaterThan(Math.max(...videos.map((v) => v.position.y)));
   });
-  it("节点预览占位带渐变、字形与比例", () => {
-    const seg = demoProject().nodes.find((n) => n.type === "segment")!;
-    const pv = previewForNode(seg, "年代情感", "9:16");
-    expect(pv.gradient).toContain("linear-gradient");
+  it("节点预览为真实图片：分镜帧 cover、角色三视图 contain 完整", () => {
+    const proj = demoProject();
+    const seg = proj.nodes.find((n) => n.type === "segment")!;
+    const pv = previewForNode(seg, "年代情感", "9:16", proj.title);
+    expect(pv.image).toMatch(/^\/assets\/frame-[123]\.jpg$/);
+    expect(pv.fit).toBe("cover");
     expect(pv.ratio).toBe("9:16");
     expect(pv.caption).toContain("石阶");
+    const hero = proj.nodes.find((n) => n.type === "character")!;
+    const cv = previewForNode(hero, "年代情感", "9:16", proj.title);
+    expect(cv.image).toBe("/assets/char-shenqinghe.jpg");
+    expect(cv.fit).toBe("contain");
+    for (const n of proj.nodes) {
+      expect(previewForNode(n, proj.meta.genre, proj.meta.aspect, proj.title).image)
+        .toMatch(/^\/assets\/.+\.jpg$/);
+    }
+  });
+  it("海报按标题匹配渡口/长安，新建按题材用场景图或 generic", () => {
+    expect(posterForProject("《渡口》", "年代情感")).toBe("/assets/poster-dukou.jpg");
+    expect(posterForProject("长安夜行人", "古装悬疑")).toBe("/assets/poster-changan.jpg");
+    expect(posterForProject("新剧", "古装武侠")).toBe("/assets/scene-changan.jpg");
+    expect(posterForProject("新剧", "年代情感")).toBe("/assets/scene-ferry.jpg");
+    expect(posterForProject("新剧", "都市逆袭")).toBe("/assets/poster-generic.jpg");
+    expect(heroForProject("渡口", "年代情感")).toBe("/assets/scene-ferry.jpg");
+    expect(heroForProject("长安夜行人", "古装悬疑")).toBe("/assets/scene-changan.jpg");
+  });
+  it("主演三视图精确匹配，资产墙与分镜帧有真实图", () => {
+    expect(characterImage("沈青禾（女主）")).toBe("/assets/char-shenqinghe.jpg");
+    expect(characterImage("陆则明")).toBe("/assets/char-luzeming.jpg");
+    expect(characterImage("裴行之")).toBe("/assets/char-peixingzhi.jpg");
+    expect(characterImage("新人甲")).toMatch(/^\/assets\/char-.+\.jpg$/);
+    expect(sceneImage("长安夜街", "")).toBe("/assets/scene-changan.jpg");
+    expect(sceneImage("夜渡口场景", "")).toBe("/assets/scene-ferry.jpg");
+    expect(assetImage("道具", "未寄出的信")).toBe("/assets/prop-letter-plaque.jpg");
+    expect(frameImage("分镜段 2")).toBe("/assets/frame-2.jpg");
   });
 });
 

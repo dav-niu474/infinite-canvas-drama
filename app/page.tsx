@@ -23,8 +23,9 @@ import { collectSourceTags, sourceTagsOf, withDefaultSourceTags } from "@/lib/so
 import { normalizeStagingData, type StagingData } from "@/lib/staging";
 import {
   GUIDE_STEPS, PITCH_SECTIONS, STAGES, assetCostShares, benchmarkRows, buildSkeletonProject,
-  changanDemoProject, coverForGenre, coverGradient, extractLeads, findFreeSlot, layoutStageNodes,
-  leadsForGenre, loglineFor, pitchImpact, pitchRisks, previewForNode, projectProgress,
+  assetImage, changanDemoProject, characterImage, coverForGenre, extractLeads, findFreeSlot,
+  frameImage, heroForProject, layoutStageNodes, leadsForGenre, loglineFor, pitchImpact,
+  pitchRisks, posterForProject, previewForNode, projectProgress,
   relationshipEdges, resolveOverlaps, sellingPoints, stageIndexForType, stripTitle,
   type EpisodeContent, type Lead, type PitchSection, type PitchSectionId,
 } from "@/lib/showcase";
@@ -87,33 +88,33 @@ function StageLabel({ data }: { data: { label: string } }) {
   return <div className="stage-label">{data.label}</div>;
 }
 
-function DramaNode({ data }: { data: { node: CanvasNode; genre: string; aspect: string } }) {
+function DramaNode({ data, selected }: {
+  data: { node: CanvasNode; genre: string; aspect: string; projectTitle?: string };
+  selected?: boolean;
+}) {
   const n = data.node;
-  const preview = previewForNode(n, data.genre, data.aspect);
+  const preview = previewForNode(n, data.genre, data.aspect, data.projectTitle ?? "");
   const pal = coverForGenre(data.genre, n.title);
   const [rw, rh] = preview.ratio.split(":").map(Number);
-  const previewH = Math.min(150, Math.max(74, Math.round(236 * (rh / rw) * 0.62)));
+  const previewH = n.type === "character"
+    ? 118
+    : Math.min(150, Math.max(84, Math.round(236 * (rh / rw) * 0.62)));
   return (
-    <div className="drama-node">
+    <div className={`drama-node${selected ? " selected" : ""}`}>
       <Handle type="target" position={Position.Left} />
-      {n.type === "character" ? (
-        <div className="three-view" style={{ background: preview.gradient }}>
-          {["正面", "侧面", "背面"].map((v, i) => (
-            <div key={v} className="cell" style={{
-              background: `linear-gradient(180deg, transparent, rgba(0,0,0,${0.12 + i * 0.14}))`,
-            }}>
-              <div className="face">{stripTitle(n.title).slice(0, 1)}</div>
-              <div className="view-name">{v}</div>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="preview" style={{ background: preview.gradient, height: previewH }}>
-          <div className="glyph">{preview.glyph}</div>
-          <span className="ratio">{preview.ratio}</span>
-          <div className="cap">{preview.caption}</div>
-        </div>
-      )}
+      <div className="preview" style={{ height: previewH }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img className={preview.fit} src={preview.image} alt={`${n.title}预览图`}
+          style={{ objectPosition: preview.position }} draggable={false} />
+        {n.type === "character" ? (
+          <div className="view-tags"><span>正面</span><span>侧面</span><span>背面</span></div>
+        ) : (
+          <>
+            <span className="ratio">{preview.ratio}</span>
+            <div className="cap">{preview.caption}</div>
+          </>
+        )}
+      </div>
       <div className="body">
         <div className="type-line">
           <span>{NODE_TYPE_LABEL[n.type]}</span>
@@ -135,8 +136,14 @@ function DramaNode({ data }: { data: { node: CanvasNode; genre: string; aspect: 
 }
 const nodeTypes = { drama: DramaNode, stage: StageLabel };
 
+/** 主演头像：裁角色三视图左三分之一的正面人物（CSS 放大定位） */
 function Avatar({ name, size = "" }: { name: string; size?: string }) {
-  return <span className={`avatar ${size}`}>{name.slice(0, 1)}</span>;
+  return (
+    <span className={`avatar ${size}`} title={name}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={characterImage(name)} alt={`${name}头像`} draggable={false} />
+    </span>
+  );
 }
 function LeadsRow({ leads, light = false }: { leads: Lead[]; light?: boolean }) {
   if (!leads.length) return <span className="muted">主演阵容筹备中</span>;
@@ -383,7 +390,7 @@ export default function Page() {
       })),
       ...visibleNodes.map((n) => ({
         id: n.id, type: "drama", position: n.position,
-        data: { node: n, genre: project.meta.genre, aspect: project.meta.aspect },
+        data: { node: n, genre: project.meta.genre, aspect: project.meta.aspect, projectTitle: project.title },
         selected: n.id === selectedId,
       })),
     ];
@@ -1103,21 +1110,27 @@ export default function Page() {
       {view === "home" && (
         <section className="home">
           <h2>片 单 · {projects.length} 部</h2>
+          <div className="home-sub">电影推广片单 · 点海报进分集页，企划案先定方向再开拍</div>
           <div className="poster-grid">
             {projects.map((p) => {
-              const pal = coverForGenre(p.meta.genre, p.title);
               const leads = extractLeads(p.nodes);
               const prog = projectProgress(p);
               return (
                 <article key={p.id} className="poster-card" onClick={() => void openProject(p.id, "episodes")}>
-                  <div className="poster" style={{ background: coverGradient(pal) }}>
+                  <div className="poster">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img className="poster-img" src={posterForProject(p.title, p.meta.genre)}
+                      alt={`《${stripTitle(p.title)}》海报`} draggable={false} />
+                    <div className="poster-shade" />
                     <div className="genre-line">
                       <span className="tag">{p.meta.genre || "短剧"}</span>
-                      <span className="tag plain" style={{ color: "rgba(243,234,216,.85)" }}>{p.meta.aspect}</span>
+                      <span className="tag plain">{p.meta.aspect} · {p.meta.episodes} 集</span>
                     </div>
-                    <div className="big-title">{stripTitle(p.title)}</div>
-                    <div className="rule" />
-                    <div className="logline">{loglineOf(p)}</div>
+                    <div className="poster-copy">
+                      <div className="big-title">{stripTitle(p.title)}</div>
+                      <div className="rule" />
+                      <div className="logline">{loglineOf(p)}</div>
+                    </div>
                   </div>
                   <div className="poster-meta">
                     <LeadsRow leads={leads} />
@@ -1157,10 +1170,15 @@ export default function Page() {
       {/* ---------- 分集页推广横幅 ---------- */}
       {view === "episodes" && project && (
         <section>
-          <div className="hero" style={{ background: coverGradient(coverForGenre(project.meta.genre, project.title)) }}>
-            <div style={{ display: "flex", gap: 8 }}>
+          <div className="hero">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="hero-bg" src={heroForProject(project.title, project.meta.genre)}
+              alt={`《${stripTitle(project.title)}》推广大图`} draggable={false} />
+            <div className="hero-shade" />
+            <div className="hero-copy">
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <span className="tag">{project.meta.genre}</span>
-              <span className="tag plain" style={{ color: "rgba(243,234,216,.85)" }}>{project.meta.style}</span>
+              <span className="tag plain">{project.meta.style}</span>
               {isDemoCase(project) && <span className="tag">演示案例 · Mock</span>}
             </div>
             <div className="big-title" style={{ marginTop: 16 }}>{stripTitle(project.title)}</div>
@@ -1180,6 +1198,7 @@ export default function Page() {
               <button disabled={offline} onClick={() => void exportFile("json").catch((e) => showError(e, "导出失败"))}>导出项目 JSON</button>
               <button disabled={offline} onClick={() => void exportFile("srt").catch((e) => showError(e, "导出失败"))}>导出字幕 SRT</button>
               <button className="danger" disabled={!!busy || offline} onClick={() => void deleteProjectById(project)}>删除项目</button>
+            </div>
             </div>
           </div>
           <div className="production-strip">
@@ -1204,6 +1223,12 @@ export default function Page() {
               const epStale = epNodes.filter((n) => n.status === "stale").length;
               return (
               <article key={e.id} className="ep-card" onClick={() => enterCanvas(e)}>
+                <div className="ep-thumb">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={frameImage(String(((e.index - 1) % 3) + 1))}
+                    alt={`第 ${e.index} 集剧照`} draggable={false} loading="lazy" />
+                </div>
+                <div className="ep-body">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span className="ep-no">EP {String(e.index).padStart(2, "0")}</span>
                   <span className="tag plain">{EPISODE_STATUS_LABEL[e.status]}</span>
@@ -1220,6 +1245,7 @@ export default function Page() {
                 <div className="meta-line">
                   <span>节点 {epDone}/{epNodes.length} · {epPct}%{epStale ? ` · 过期 ${epStale}` : ""}</span>
                   <span>本集已花 ¥{epCost.toFixed(2)}</span>
+                </div>
                 </div>
               </article>
               );
@@ -1453,15 +1479,18 @@ export default function Page() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3>新建项目</h3>
             <div className="muted" style={{ fontSize: 13 }}>
-              按题材自动生成封面配色、宣传语与五件套初稿（Mock 初稿，可编辑）；粘贴小说原文后梗概会引用开篇。
+              按题材自动匹配海报、宣传语与五件套初稿（Mock 初稿，可编辑）；粘贴小说原文后梗概会引用开篇。
             </div>
             <div className="cover-preview">
-              <div className="cover-mini" style={{ background: coverGradient(formPalette) }}>
+              <div className="cover-mini">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={posterForProject(form.title || "新剧", form.genre)} alt="新剧海报预览" draggable={false} />
+                <div className="cover-shade" />
                 <span>{stripTitle(form.title || "新剧")}</span>
               </div>
               <div>
                 <span className="tag">{form.genre}</span>{" "}
-                <span className="muted" style={{ fontSize: 12 }}>封面配色：{formPalette.label}</span>
+                <span className="muted" style={{ fontSize: 12 }}>海报视觉：{formPalette.label}</span>
                 <div style={{ marginTop: 8, lineHeight: 1.7 }}>{loglineFor(form.title || "新剧", form.genre)}</div>
                 <div style={{ marginTop: 8 }}><LeadsRow leads={formLeads} /></div>
               </div>
@@ -1610,7 +1639,8 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
   });
   const rels = relationshipEdges(characterCards);
 
-  const [active, setActive] = useState<string>("cover");
+  /** 九页分页：封面→卖点→改编→人物→爽点→分集→资产→风险对标→拍板 */
+  const [page, setPage] = useState(0);
   const [editing, setEditing] = useState<PitchSectionId | null>(null);
   const [draft, setDraft] = useState("");
   const [instructions, setInstructions] = useState<Record<string, string>>({});
@@ -1618,22 +1648,42 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
   const [candidate, setCandidate] = useState<{ section: PitchSectionId; cand: RegenCandidate } | null>(null);
   const [versions, setVersions] = useState<NodeVersion[] | null>(null);
   const [riskRead, setRiskRead] = useState(false);
-  const scrollRef = useRef<HTMLElement | null>(null);
-
-  const jump = (id: string) => {
-    setActive(id);
-    document.getElementById(`pitch-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const PAGES: { id: string; label: string; section?: PitchSectionId }[] = [
+    { id: "cover", label: "封面" },
+    { id: "sell", label: "卖点" },
+    ...PITCH_SECTIONS.map((x) => ({ id: x.id, label: x.label, section: x.id })),
+    { id: "risk", label: "风险与对标" },
+    { id: "lock", label: "拍板" },
+  ];
+  const goPage = useCallback((next: number) => {
+    setPage(Math.min(PAGES.length - 1, Math.max(0, next)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => { stageRef.current?.scrollTo({ top: 0 }); }, [page]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (e.key === "ArrowRight") goPage(page + 1);
+      else if (e.key === "ArrowLeft") goPage(page - 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [page, goPage]);
+  const pageDone = (i: number): boolean => {
+    const pg = PAGES[i];
+    if (pg.section) return confirmed.has(pg.section);
+    if (pg.id === "risk") return riskRead;
+    if (pg.id === "lock") return !!lockedAt;
+    return page > i;
   };
-  const onScroll = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const ids = ["cover", ...PITCH_SECTIONS.map((s) => s.id), "risk", "lock"];
-    let cur = "cover";
-    for (const id of ids) {
-      const node = document.getElementById(`pitch-${id}`);
-      if (node && node.offsetTop - el.offsetTop <= el.scrollTop + 90) cur = id;
-    }
-    setActive(cur);
+  /** 底部「确认本章 · 下一页」：五件套页先确认再自动翻页，其余页直接翻 */
+  const confirmAndNext = async () => {
+    const section = PAGES[page].section;
+    if (section && !confirmed.has(section)) await onToggleConfirm(section, true);
+    if (PAGES[page].id === "risk") setRiskRead(true);
+    goPage(page + 1);
   };
 
   const startEdit = (section: PitchSectionId) => {
@@ -1735,31 +1785,55 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
   const area = pts.length ? `${PAD},${H - 34} ${line} ${pts[pts.length - 1][0]},${H - 34}` : "";
   const allConfirmed = PITCH_SECTIONS.every((s) => confirmed.has(s.id));
 
+  const curSection = PAGES[page].section;
   return (
-    <section className="pitch-page" ref={scrollRef} onScroll={onScroll}>
-      <nav className="pitch-nav">
-        <button className={active === "cover" ? "active" : ""} onClick={() => jump("cover")}>封面</button>
-        {PITCH_SECTIONS.map((s) => (
-          <button key={s.id} className={active === s.id ? "active" : ""} onClick={() => jump(s.id)}>
-            {s.no} {s.label}{confirmed.has(s.id) ? " ✓" : ""}
-          </button>
-        ))}
-        <button className={active === "risk" ? "active" : ""} onClick={() => jump("risk")}>风险与对标</button>
-        <button className={active === "lock" ? "active" : ""} onClick={() => jump("lock")}>拍板</button>
-        <span className="spacer" />
+    <section className="pitch-page">
+      <div className="pitch-topbar">
+        <span className="pitch-book-title">《{stripTitle(project.title)}》企划案</span>
+        <span className="tag plain">系列企划案 Series Bible · 九页</span>
         {pitchVersion > 0 && (
           <span className="tag">企划案 v{pitchVersion}{lockedAt ? ` · 锁定于 ${new Date(lockedAt).toLocaleString()}` : ""}</span>
         )}
+        <span className="spacer" />
         <button onClick={onEpisodes}>分集生产页 →</button>
         <button className="primary" onClick={() => onCanvas(episodes[0])}>进入画布</button>
+      </div>
+      <nav className="pitch-mobile-strip" aria-label="企划案章节">
+        {PAGES.map((pg, i) => (
+          <button key={pg.id} className={page === i ? "active" : ""} onClick={() => goPage(i)}>
+            {pg.label}{pageDone(i) ? <span className="toc-check">✓</span> : null}
+          </button>
+        ))}
       </nav>
-
-      {/* 封面区 */}
-      <div id="pitch-cover" className="pitch-cover" style={{ background: coverGradient(pal) }}>
+      <div className="pitch-book">
+        <aside className="pitch-toc" aria-label="企划案目录">
+          <div className="toc-h">目 录 · 逐页评审</div>
+          {PAGES.map((pg, i) => (
+            <button key={pg.id} className={page === i ? "active" : ""} onClick={() => goPage(i)}>
+              <span className="toc-no">{String(i + 1).padStart(2, "0")}</span>
+              <span>{pg.label}</span>
+              {pageDone(i) && <span className="toc-check">✓</span>}
+            </button>
+          ))}
+          <div className="toc-progress">
+            五件套已确认 {confirmed.size}/5
+            <div className="progress-track"><div className="progress-fill" style={{ width: `${(confirmed.size / 5) * 100}%` }} /></div>
+            <div className="mock-note" style={{ marginTop: 8 }}>方向键 ← → 翻页；确认本章后自动进入下一页。</div>
+          </div>
+        </aside>
+        <div className="pitch-stage" ref={stageRef}>
+          <div className="pitch-sheet" key={page}>
+      {page === 0 && (
+      <div className="pitch-cover">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img className="cover-bg" src={posterForProject(project.title, project.meta.genre)}
+          alt={`《${stripTitle(project.title)}》海报`} draggable={false} />
+        <div className="cover-shade" />
+        <div className="cover-copy">
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <span className="tag">{project.meta.genre}</span>
-          <span className="tag plain" style={{ color: "rgba(243,234,216,.85)" }}>{project.meta.style}</span>
-          <span className="tag plain" style={{ color: "rgba(243,234,216,.85)" }}>系列企划案 Series Bible</span>
+          <span className="tag plain">{project.meta.style}</span>
+          <span className="tag plain">系列企划案 Series Bible</span>
           {isDemoCase(project) && <span className="tag">演示案例 · Mock</span>}
         </div>
         <div className="pitch-title">{stripTitle(project.title)}</div>
@@ -1774,20 +1848,43 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
           <div className="metric"><div className="v">{confirmed.size}/5</div><div className="k">五件套已确认</div></div>
           <div className="metric"><div className="v">{skeletonApproved ? "已拍板" : "待拍板"}</div><div className="k">骨架确认门</div></div>
         </div>
+        </div>
       </div>
+      )}
 
-      {/* 卖点区 */}
-      <div className="pitch-inner">
+      {page === 1 && (
+      <>
+        <div className="pitch-chapter-head">
+          <div>
+            <div className="pitch-no">第 2 页 · 先看卖点</div>
+            <h3>卖点</h3>
+            <p className="pitch-decides">决定这部剧凭什么被点开、被追更、被切片分发</p>
+          </div>
+        </div>
         <div className="pitch-sell-lead">{loglineOf(project)}</div>
         <div className="pitch-sell-grid">
           {sells.map((s) => (
             <div key={s.title} className="pitch-sell-card"><h4>{s.title}</h4><p>{s.body}</p></div>
           ))}
         </div>
+        <div className="asset-wall" style={{ marginTop: 22 }}>
+          {["1", "2", "3"].map((n) => (
+            <div key={n} className="asset-tile">
+              <div className="thumb" style={{ aspectRatio: "4 / 3" }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={frameImage(n)} alt={`剧照 ${n}`} draggable={false} loading="lazy" />
+              </div>
+              <div className="cap"><span className="tag plain">剧照</span> <b>视觉基调 {n}</b>
+                <p>{project.meta.style} · 竖屏 {project.meta.aspect} 构图</p></div>
+            </div>
+          ))}
+        </div>
         {!outline && <p className="warn">本项目没有大纲节点，五件套为空；新建项目会自动生成 Mock 初稿。</p>}
+      </>
+      )}
 
-        {/* 01 改编说明 */}
-        <article id="pitch-adaptation" className="pitch-chapter">
+      {page === 2 && (
+        <article className="pitch-chapter">
           {chapterHead(PITCH_SECTIONS[0])}
           {editing === "adaptation"
             ? <textarea rows={7} value={draft} onChange={(e) => setDraft(e.target.value)} />
@@ -1797,6 +1894,14 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
               <p>原著主线与标志性场景；{characterCards.map((c) => c.name).join("、")} 的人物关系与核心冲突；每集钩子—悬念结构。</p></div>
             <div className="pitch-mini"><h5>压缩 / 合并</h5>
               <p>支线人物合并到主要角色身上；过场情节压缩为单集节拍；爽点间隔压到 3 集以内，长铺垫改为冷开场兑现。</p></div>
+          </div>
+          <div className="asset-tile" style={{ marginTop: 22 }}>
+            <div className="thumb" style={{ aspectRatio: "21 / 8" }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={heroForProject(project.title, project.meta.genre)} alt="主场景空景" draggable={false} loading="lazy" />
+            </div>
+            <div className="cap"><span className="tag plain">主场景</span> <b>视觉锚点</b>
+              <p>{project.meta.style} · 全剧场景一致性以此空景为准，生成走 BYOK 时同图作参考。</p></div>
           </div>
           {(d.hook || d.suspense) ? (
             <div className="field-group"><h5>第 1 集钩子与悬念</h5>
@@ -1811,8 +1916,10 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
           {regenBlock(PITCH_SECTIONS[0])}
         </article>
 
-        {/* 02 人物表 */}
-        <article id="pitch-characters" className="pitch-chapter">
+      )}
+
+      {page === 3 && (
+        <article className="pitch-chapter">
           {chapterHead(PITCH_SECTIONS[1])}
           {editing === "characters" && (
             <>
@@ -1825,15 +1932,11 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
           )}
           <div className="char-grid">
             {characterCards.map((c) => (
-              <div key={c.name} className="char-card pitch-char">
-                <div className="three-view" style={{ background: coverGradient(coverForGenre(project.meta.genre, c.name)), borderRadius: 10, overflow: "hidden" }}>
-                  {["正面", "侧面", "背面"].map((v, i) => (
-                    <div key={v} className="cell" style={{ background: `linear-gradient(180deg, transparent, rgba(0,0,0,${0.12 + i * 0.14}))` }}>
-                      <div className="face">{c.name.slice(0, 1)}</div>
-                      <div className="view-name">{v}</div>
-                    </div>
-                  ))}
-                </div>
+              <div key={c.name} className="char-card">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img className="three-view-img" src={characterImage(c.name)}
+                  alt={`${c.name}完整三视图（正面/侧面/背面）`} draggable={false} loading="lazy" />
+                <div className="view-labels"><span>正面</span><span>侧面</span><span>背面</span></div>
                 <h4>{c.name} <span className="tag plain">{c.role}</span></h4>
                 <p>{c.profile}</p>
                 {c.arc && <p><span className="gold">弧光：</span>{c.arc}</p>}
@@ -1860,8 +1963,10 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
           {regenBlock(PITCH_SECTIONS[1])}
         </article>
 
-        {/* 03 爽点表 */}
-        <article id="pitch-hooks" className="pitch-chapter">
+      )}
+
+      {page === 4 && (
+        <article className="pitch-chapter">
           {chapterHead(PITCH_SECTIONS[2])}
           {editing === "hooks" && (
             <>
@@ -1914,8 +2019,10 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
           {regenBlock(PITCH_SECTIONS[2])}
         </article>
 
-        {/* 04 分集梗概 */}
-        <article id="pitch-episodes" className="pitch-chapter">
+      )}
+
+      {page === 5 && (
+        <article className="pitch-chapter">
           {chapterHead(PITCH_SECTIONS[3])}
           {editing === "episodes" && (
             <>
@@ -1931,6 +2038,12 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
               const ep = episodes.find((e) => e.index === c.index);
               return (
                 <article key={c.index} className="ep-card" onClick={() => onCanvas(ep)}>
+                  <div className="ep-thumb">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={frameImage(String(((c.index - 1) % 3) + 1))}
+                      alt={`第 ${c.index} 集剧照`} draggable={false} loading="lazy" />
+                  </div>
+                  <div className="ep-body">
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <span className="ep-no">EP {String(c.index).padStart(2, "0")}</span>
                     <span className={`tag ${c.intensity >= 90 ? "" : "plain"}`}>爽点 {c.intensity}</span>
@@ -1939,6 +2052,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
                   <p>{c.synopsis}</p>
                   <div className="hook-line">钩子：{c.hook}<br />悬念：{c.suspense}</div>
                   <div className="mock-note" style={{ marginTop: 8 }}>点卡进本集画布 →</div>
+                  </div>
                 </article>
               );
             })}
@@ -1946,8 +2060,10 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
           {regenBlock(PITCH_SECTIONS[3])}
         </article>
 
-        {/* 05 资产清单 */}
-        <article id="pitch-assets" className="pitch-chapter">
+      )}
+
+      {page === 6 && (
+        <article className="pitch-chapter">
           {chapterHead(PITCH_SECTIONS[4])}
           {editing === "assets" && (
             <>
@@ -1961,8 +2077,10 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
           <div className="asset-wall">
             {shares.map((a) => (
               <div key={`${a.kind}-${a.name}`} className="asset-tile">
-                <div className="thumb" style={{ background: coverGradient(coverForGenre(project.meta.genre, a.name)) }}>
-                  {a.name.slice(0, 1)}
+                <div className={`thumb${a.kind === "角色" ? " contain" : ""}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={assetImage(a.kind, a.name, project.meta.genre)}
+                    alt={`${a.name}${a.kind === "角色" ? "完整三视图" : "资产图"}`} draggable={false} loading="lazy" />
                 </div>
                 <div className="cap">
                   <span className="tag plain">{a.kind}</span> <b>{a.name}</b>
@@ -1986,13 +2104,15 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
             </div>
           )}
           <div className="mock-note" style={{ marginTop: 14 }}>
-            封面配色：{pal.label} · 资产缩略为占位，真实锚点图走 BYOK 图像供应商生成；成本占比按角色/场景/道具权重估算。
+            海报视觉：{pal.label} · 资产图为演示视觉资产，真实生成走 BYOK 图像供应商时以锚点图为准；成本占比按角色/场景/道具权重估算。
           </div>
           {regenBlock(PITCH_SECTIONS[4])}
         </article>
 
-        {/* 风险与对标 */}
-        <article id="pitch-risk" className="pitch-chapter">
+      )}
+
+      {page === 7 && (
+        <article className="pitch-chapter">
           <div className="pitch-chapter-head">
             <div>
               <div className="pitch-no">评审前置</div>
@@ -2021,8 +2141,10 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
           </div>
         </article>
 
-        {/* 拍板区 */}
-        <article id="pitch-lock" className="pitch-chapter pitch-lock">
+      )}
+
+      {page === 8 && (
+        <article className="pitch-chapter pitch-lock">
           <div className="pitch-chapter-head">
             <div>
               <div className="pitch-no">决策</div>
@@ -2094,6 +2216,35 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
             五件套为 Mock 初稿；真实拆解接 LLM 后同流程执行。锁定后小改只影响相关集，大改触发重新拍板；已成片集不受影响。
           </div>
         </article>
+      )}
+          </div>
+        </div>
+      </div>
+      <div className="pitch-pager">
+        <button disabled={page === 0} onClick={() => goPage(page - 1)}>← 上一页</button>
+        <span className="page-no">第 {page + 1} / {PAGES.length} 页 · {PAGES[page].label}</span>
+        <span className="page-dots">
+          {PAGES.map((pg, i) => (
+            <button key={pg.id} aria-label={`第 ${i + 1} 页 ${pg.label}`}
+              className={i === page ? "now" : pageDone(i) ? "done" : ""}
+              onClick={() => goPage(i)} />
+          ))}
+        </span>
+        <span className="spacer" />
+        {page < PAGES.length - 1 && (
+          <>
+            <button onClick={() => goPage(page + 1)}>下一页 →</button>
+            <button className="primary" disabled={!!busy || offline || (!!curSection && !outline)}
+              onClick={() => void confirmAndNext()}>
+              {curSection
+                ? (confirmed.has(curSection) ? "本章已确认 · 下一页 →" : "确认本章 · 下一页 →")
+                : PAGES[page].id === "risk" ? "风险已阅 · 去拍板 →" : "看完本页 · 下一页 →"}
+            </button>
+          </>
+        )}
+        {page === PAGES.length - 1 && (
+          <button className="primary" onClick={() => onCanvas(episodes[0])}>拍板后进入画布 →</button>
+        )}
       </div>
     </section>
   );
@@ -2181,6 +2332,18 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
     return (
       <div>
         <div className="panel-h">资产详情</div>
+        <div className="inspector-hero" style={{ marginBottom: 14 }}>
+          <div className="art" style={{ minHeight: 170 }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="hero-img cover" src={heroForProject(project.title, project.meta.genre)}
+              alt={`《${stripTitle(project.title)}》主视觉`} draggable={false} />
+            <div className="art-shade" />
+            <div className="art-copy">
+              <h3>{stripTitle(project.title)}</h3>
+              <div className="sub">{project.meta.genre} · {project.meta.style} · 点任意节点看资产大图详情</div>
+            </div>
+          </div>
+        </div>
         <p className="muted" style={{ lineHeight: 1.9 }}>
           点画布上的节点查看资产详情、上下游引用、take 与双协议提示词；
           选中节点会高亮其引用线并显示角色标签。框选多选、滚轮缩放、中键平移、Delete 删选中；
@@ -2189,7 +2352,7 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
       </div>
     );
   }
-  const preview = previewForNode(selected, project.meta.genre, project.meta.aspect);
+  const preview = previewForNode(selected, project.meta.genre, project.meta.aspect, project.title);
   const upstream = project.edges.filter((e) => e.target === selected.id);
   const downstream = project.edges.filter((e) => e.source === selected.id);
   const entries = Object.entries(selected.data).filter(([k]) => !HIDDEN_FIELDS.has(k));
@@ -2197,10 +2360,13 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
   const miniCard = (nodeId: string, role: string) => {
     const n = project.nodes.find((x) => x.id === nodeId);
     if (!n) return null;
-    const p = previewForNode(n, project.meta.genre, project.meta.aspect);
+    const p = previewForNode(n, project.meta.genre, project.meta.aspect, project.title);
     return (
       <button key={`${nodeId}-${role}`} className="mini-card" onClick={() => onJump(nodeId)}>
-        <span className="thumb-sm" style={{ background: p.gradient }}>{p.glyph}</span>
+        <span className="thumb-sm">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className={p.fit} src={p.image} alt={`${n.title}缩略图`} draggable={false} loading="lazy" />
+        </span>
         <span style={{ flex: 1 }}>
           {n.title}
           <span className="muted" style={{ display: "block", fontSize: 11 }}>
@@ -2214,14 +2380,19 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
   return (
     <div>
       <div className="inspector-hero">
-        <div className="art" style={{ background: preview.gradient }}>
-          <div className="glyph-big">{preview.glyph}</div>
-          <div>
+        <div className="art">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className={`hero-img ${preview.fit}`} src={preview.image}
+            alt={`${selected.title}大图`} style={{ objectPosition: preview.position }} draggable={false} />
+          <div className="art-shade" />
+          <div className="art-copy">
             <h3>{selected.title}</h3>
             <div className="sub">
               {NODE_TYPE_LABEL[selected.type]} · {STAGES[stageIndexForType(selected.type)].label}列
               · {STATUS_LABEL[selected.status] ?? selected.status}
-              {selected.type === "character" ? " · 完整三视图（正面/侧面/背面）" : ` · 预览 ${preview.ratio} 占位`}
+              {selected.type === "character" || preview.fit === "contain"
+                ? " · 完整三视图（正面/侧面/背面，不裁切）"
+                : ` · 预览画幅 ${preview.ratio}`}
             </div>
           </div>
         </div>
