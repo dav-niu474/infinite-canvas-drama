@@ -6,14 +6,9 @@
  */
 import {
   PURPOSES, canonicalTemplateId, classifyModelPurposes, templateById,
-  type ProviderTemplate, type Purpose,
+  type Purpose,
 } from "./catalog";
 import type { ProviderInstance, ProviderModel, RouteTarget, RoutingConfig } from "./provider-types";
-
-/** 模板已知模型 → 实例模型清单（默认全启用，用户可取消勾选） */
-export function seedModelsFromTemplate(tpl: ProviderTemplate): ProviderModel[] {
-  return tpl.models.map((m) => ({ ...m, purposes: [...m.purposes], enabled: true, source: "template" as const }));
-}
 
 /** 按 models/defaultModels 重算派生字段 purposes 与兼容字段 model */
 export function deriveInstanceFields(inst: ProviderInstance): ProviderInstance {
@@ -35,25 +30,20 @@ export function normalizeInstance(raw: ProviderInstance): ProviderInstance {
   const inst = raw;
   inst.templateId = canonicalTemplateId(inst.templateId);
   const tpl = templateById(inst.templateId);
-  if (!Array.isArray(inst.models) || inst.models.length === 0) {
-    inst.models = tpl ? seedModelsFromTemplate(tpl) : [];
-    // 旧实例只服务单一用途：只启用该用途模型，其余保留清单但默认不启用，避免误路由
-    const oldPurposes = Array.isArray(inst.purposes) && inst.purposes.length ? inst.purposes : null;
-    if (oldPurposes && tpl && tpl.purposes.length > oldPurposes.length) {
-      for (const m of inst.models) m.enabled = m.purposes.some((p) => oldPurposes.includes(p));
-    }
-    if (inst.model && !inst.models.some((m) => m.id === inst.model)) {
-      inst.models.unshift({
-        id: inst.model, purposes: classifyModelPurposes(inst.model, tpl),
-        enabled: true, source: "manual",
-      });
-    }
-  } else {
-    for (const m of inst.models) {
-      if (!Array.isArray(m.purposes) || !m.purposes.length) m.purposes = classifyModelPurposes(m.id, tpl);
-      if (m.enabled === undefined) m.enabled = true;
-      if (!m.source) m.source = "template";
-    }
+  // 模型清单只来自真实 /models 拉取（remote）或用户既有选择（manual）；
+  // 模板预置模型不进清单，未拉取时为空，历史 template 条目直接清掉。
+  inst.models = (Array.isArray(inst.models) ? inst.models : [])
+    .filter((m) => m && m.id && m.source !== "template");
+  for (const m of inst.models) {
+    if (!Array.isArray(m.purposes) || !m.purposes.length) m.purposes = classifyModelPurposes(m.id, tpl);
+    if (m.enabled === undefined) m.enabled = true;
+    if (!m.source) m.source = "manual";
+  }
+  if (inst.model && !inst.models.some((m) => m.id === inst.model)) {
+    inst.models.unshift({
+      id: inst.model, purposes: classifyModelPurposes(inst.model, tpl),
+      enabled: true, source: "manual",
+    });
   }
   if (!inst.defaultModels || typeof inst.defaultModels !== "object") inst.defaultModels = {};
   if (inst.model) {

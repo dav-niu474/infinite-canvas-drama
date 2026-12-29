@@ -40,8 +40,20 @@ describe("模型用途自动归类", () => {
 
 describe("一个供应商配置一次", () => {
   it("SenseNova 单实例同时供文本与图片，路由选供应商+模型", async () => {
-    const inst = await createInstance({
+    const created = await createInstance({
       templateId: "sensenova", name: "SenseNova主", apiKey: "sk-test",
+    });
+    // 未拉取前模型列表为空，不预置模板模型
+    expect(created.models).toEqual([]);
+    expect(created.purposes).toEqual([]);
+    const inst = await updateInstance(created.id, {
+      templateId: "sensenova",
+      models: [
+        { id: "sensenova-6.9-flash", purposes: ["text"], enabled: true, source: "remote" },
+        { id: "sensenova-6.8-flash-lite", purposes: ["text"], enabled: true, source: "remote" },
+        { id: "sensenova-u1.6-lite", purposes: ["image"], enabled: true, source: "remote" },
+        { id: "sensenova-u1.5-lite", purposes: ["image"], enabled: true, source: "remote" },
+      ],
     });
     expect(inst.purposes).toEqual(["text", "image"]);
     expect(inst.defaultModels.text).toBe("sensenova-6.9-flash");
@@ -82,8 +94,9 @@ describe("一个供应商配置一次", () => {
     expect(byId.get("brand-new-chat")?.purposes).toEqual(["text"]);
     expect(byId.get("brand-new-image-v2")?.purposes).toEqual(["image"]);
     expect(byId.get("brand-new-chat")?.source).toBe("remote");
-    // 模板已知但清单未返回：保留但默认不启用
-    expect(byId.get("glm-5.2")?.enabled).toBe(false);
+    // 模板预置但清单未返回：不进列表
+    expect(byId.has("glm-5.2")).toBe(false);
+    expect(synced.models.every((m) => m.source === "remote")).toBe(true);
     expect(synced.lastModelsSyncAt).toBeTruthy();
 
     const unchecked = synced.models.map((m) =>
@@ -175,7 +188,7 @@ describe("旧实例数据迁移", () => {
   it("加载时自动迁移并落盘（updateDb 注入旧数据后读回）", async () => {
     await updateDb((db) => {
       db.providerInstances.push(
-        legacy({ id: "old-text" }),
+        legacy({ id: "old-text", model: "sensenova-6.9-flash" }),
         legacy({
           id: "old-image", templateId: "sensenova-image", adapterId: "openai-image",
           purposes: ["image"], model: "sensenova-u1.6-lite",

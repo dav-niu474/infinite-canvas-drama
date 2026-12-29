@@ -84,8 +84,27 @@ function isDemoCase(p: SanitizedProject): boolean {
 
 /* ---------------- 画布节点卡 ---------------- */
 
-function StageLabel({ data }: { data: { label: string } }) {
-  return <div className="stage-label">{data.label}</div>;
+function StageLabel({ data }: { data: { label: string; index?: number; count?: number } }) {
+  return (
+    <div className="stage-label">
+      <span className="stage-no">{String((data.index ?? 0) + 1).padStart(2, "0")}</span>
+      <span className="stage-name">{data.label}</span>
+      {typeof data.count === "number" && <span className="stage-count">{data.count}</span>}
+    </div>
+  );
+}
+
+function nodeSummary(n: CanvasNode): string {
+  const d = n.data as Record<string, unknown>;
+  const pick = ["hook", "profile", "role", "logline", "episodeSynopsis", "blockingSentence",
+    "prompt", "adaptation", "voicePrompt", "emptyShot", "consistencyLock", "suspense"]
+    .map((k) => d[k]).find((v) => typeof v === "string" && v.trim());
+  if (typeof pick === "string") return pick.replace(/\s+/g, " ").slice(0, 64);
+  if (n.type === "segment") return "分镜段 · 认领节拍与画面描述见检查器";
+  if (n.type === "video") return "生成视频段 · take 与费用见检查器";
+  if (n.type === "editor") return "多轨剪辑 · 字幕与成片导出";
+  if (n.type === "qc") return "成片质检 · 一致性与规格检查";
+  return "";
 }
 
 function DramaNode({ data, selected }: {
@@ -115,20 +134,25 @@ function DramaNode({ data, selected }: {
           </>
         )}
       </div>
+      {n.type === "video" && <span className="play-badge" aria-hidden>▶</span>}
+      <span className="node-status" style={{ color: STATUS_COLOR[n.status] }}>
+        <span className="status-dot" style={{ background: STATUS_COLOR[n.status] }} />
+        {STATUS_LABEL[n.status] ?? n.status}
+      </span>
       <div className="body">
         <div className="type-line">
-          <span>{NODE_TYPE_LABEL[n.type]}</span>
-          <span>
-            <span className="status-dot" style={{ background: STATUS_COLOR[n.status] }} />
-            {STATUS_LABEL[n.status] ?? n.status}
-          </span>
+          <span className="type-chip">{NODE_TYPE_LABEL[n.type]}</span>
+          <span className="stage-chip">{STAGES[stageIndexForType(n.type)].label}</span>
         </div>
         <div className="title">{n.title}</div>
-        <div className="foot" style={{ borderTop: `1px solid ${pal.accent}33`, paddingTop: 6 }}>
-          take {n.takes.length} · 已花 ¥{n.lastCost.toFixed(2)}
-          {n.type === "character" ? ` · 锚点 v${String(n.data.anchorVersion ?? 1)} · 三视图完整` : ""}
-          {n.staleReason ? <div className="warn">{n.staleReason}</div> : null}
+        {nodeSummary(n) && <div className="summary">{nodeSummary(n)}</div>}
+        <div className="foot" style={{ borderTop: `1px solid ${pal.accent}33` }}>
+          <span>take {n.takes.length}</span>
+          <span>已花 ¥{n.lastCost.toFixed(2)}</span>
+          {n.type === "character" && <span>锚点 v{String(n.data.anchorVersion ?? 1)}</span>}
+          {n.staleReason ? <span className="warn stale">待复核</span> : null}
         </div>
+        {n.staleReason ? <div className="warn stale-reason">{n.staleReason}</div> : null}
       </div>
       <Handle type="source" position={Position.Right} />
     </div>
@@ -185,8 +209,6 @@ export default function Page() {
   const [loading, setLoading] = useState(true);
   const [genProviderId, setGenProviderId] = useState("");
   const [newNodeType, setNewNodeType] = useState<NodeType>("text");
-  const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
-  const [enabledDrafts, setEnabledDrafts] = useState<Record<string, boolean>>({});
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({
     title: "", genre: "古装悬疑", episodes: 24, episodeSeconds: 90,
@@ -386,7 +408,7 @@ export default function Page() {
       ...STAGES.map((s, i) => ({
         id: `stage-${s.id}`, type: "stage",
         position: { x: 48 + i * 308, y: 34 },
-        data: { label: s.label }, draggable: false, selectable: false,
+        data: { label: s.label, index: i, count: visibleNodes.filter((n) => stageIndexForType(n.type) === i).length }, draggable: false, selectable: false,
         initialWidth: 236, initialHeight: 22,
       })),
       ...visibleNodes.map((n) => ({
@@ -419,12 +441,12 @@ export default function Page() {
         const isSel = e.id === selectedEdgeId;
         const highlight = incident || isSel;
         return {
-          id: e.id, source: e.source, target: e.target,
+          id: e.id, source: e.source, target: e.target, type: "smoothstep",
           label: highlight ? REF_ROLE_LABEL[e.role] : undefined,
           animated: highlight && e.role === "beat-claim",
           selected: isSel,
           style: {
-            stroke: highlight ? "#d8b25e" : "rgba(154,150,138,.30)",
+            stroke: highlight ? "#d8b25e" : selectedId ? "rgba(154,150,138,.13)" : "rgba(154,150,138,.30)",
             strokeWidth: highlight ? 2 : 1,
           },
           labelStyle: { fill: "#d8b25e", fontSize: 10 },
@@ -759,34 +781,7 @@ export default function Page() {
     } catch (err) { showError(err, "导入小说失败"); } finally { setBusy(null); }
   };
 
-  /* ---------- 供应商 BYOK / 导入导出 / take ---------- */
-
-  const saveProvider = async (pr: SanitizedProvider) => {
-    if (!guardOnline()) return;
-    const draft = (keyDrafts[pr.id] ?? "").trim();
-    setBusy(`保存供应商 ${pr.id}`);
-    try {
-      const r = await api.saveProvider({
-        id: pr.id, apiKey: draft, enabled: enabledDrafts[pr.id] ?? pr.enabled,
-      });
-      setProviders(r.providers);
-      setKeyDrafts((d) => ({ ...d, [pr.id]: "" }));
-      if (project) await refresh(project.id);
-      const saved = r.providers.find((x) => x.id === pr.id);
-      setNotice(`供应商 ${pr.name} 已保存到服务端（Key ${saved?.hasKey ? "已配置，响应不回显" : "未配置"}）。`);
-    } catch (err) { showError(err, "保存供应商失败"); } finally { setBusy(null); }
-  };
-
-  const clearProviderKey = async (pr: SanitizedProvider) => {
-    if (!guardOnline()) return;
-    setBusy(`清除 Key ${pr.id}`);
-    try {
-      const r = await api.saveProvider({ id: pr.id, clearKey: true, enabled: false });
-      setProviders(r.providers);
-      if (project) await refresh(project.id);
-      setNotice(`供应商 ${pr.name} 的服务端 Key 已清除并禁用。`);
-    } catch (err) { showError(err, "清除 Key 失败"); } finally { setBusy(null); }
-  };
+  /* ---------- 导入导出 / take ---------- */
 
   const exportFile = useCallback(async (kind: "json" | "srt") => {
     if (!project) return;
@@ -1088,13 +1083,13 @@ export default function Page() {
     ? editorNode.takes[editorNode.activeTakeIndex] : undefined;
 
   return (
-    <main className="shell">
+    <main className={`shell view-${view}`}>
       <header className="topbar">
         <div>
           <div className="brand">无限画布<em>短剧台</em></div>
           <div className="sub">小说 → 短剧一站式生产 · 真实供应商生成，未配置明确引导</div>
         </div>
-        <nav style={{ display: "flex", gap: 6, marginLeft: 18 }}>
+        <nav className="top-nav">
           <button className={view === "home" ? "primary" : "ghost"} onClick={() => setView("home")}>片单首页</button>
           {project && view !== "home" && (
             <>
@@ -1132,7 +1127,7 @@ export default function Page() {
           {!offline && <button onClick={() => setApiError(null)}>关闭</button>}
         </div>
       )}
-      <div style={{ padding: "8px 26px 0" }}>
+      <div className="notice-bar">
         <span className="notice">{busy ? `${busy}中… ` : ""}{notice}</span>
       </div>
 
@@ -1305,85 +1300,88 @@ export default function Page() {
         <section className="canvas-layout">
           <aside className="side-panel left">
             <div className="panel-h">当前制作</div>
-            <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: 2 }}>{stripTitle(project.title)}</div>
-            <div className="muted">
-              {currentEpisode ? `第 ${currentEpisode.index} 集 · ${currentEpisode.title}` : ""}
-              <br />{project.meta.genre} · {project.meta.aspect} · {project.meta.episodeSeconds}s/集
+            <div className="now-title">{stripTitle(project.title)}</div>
+            <div className="now-ep">
+              {currentEpisode ? `第 ${currentEpisode.index} 集 · ${currentEpisode.title}` : "全流程画布"}
             </div>
-            <div style={{ marginTop: 8 }}>
-              预算 ¥{project.meta.budget} · 已花 <b className="gold">¥{spent.toFixed(2)}</b>
-              {ledger ? ` · 剩余 ¥${ledger.remaining.toFixed(2)}` : "（离线缓存估算）"}
-              <div className="note">生成走已配置真实供应商并真实计费；未配置请去供应商配置页填 Key 并选用途路由。</div>
+            <div className="now-meta">
+              <span className="tag">{project.meta.genre}</span>
+              <span className="tag plain">{project.meta.aspect}</span>
+              <span className="tag plain">{project.meta.episodeSeconds}s/集</span>
+              <span className="tag plain">{visibleNodes.length} 节点</span>
             </div>
-            <div className="btn-row">
+            <div className="budget-card">
+              <div className="budget-line">
+                <span>预算 ¥{project.meta.budget}</span>
+                <span>已花 <b className="gold">¥{spent.toFixed(2)}</b></span>
+                <span>剩余 ¥{Math.max(0, project.meta.budget - spent).toFixed(2)}</span>
+              </div>
+              <div className="progress-track">
+                <div className="progress-fill" style={{ width: `${project.meta.budget > 0 ? Math.min(100, (spent / project.meta.budget) * 100) : 0}%` }} />
+              </div>
+              <div className="note">真实供应商生成并计费；未配置请去供应商配置页填 Key 并选用途路由。</div>
+            </div>
+            <div className="btn-row now-actions">
               <button onClick={() => setView("episodes")}>← 分集页</button>
               <button onClick={() => setView("outline")}>企划案</button>
+              {me?.role === "admin" && <a href="/providers"><button>供应商配置</button></a>}
             </div>
 
-            <div className="panel-h">确认门（人工只在此出手）</div>
-            {project.confirmGates.map((g) => (
-              <label key={g.id} style={{ display: "flex", gap: 8, alignItems: "center", margin: "7px 0" }}>
-                <input type="checkbox" style={{ width: "auto" }} checked={g.approved} disabled={offline}
-                  onChange={(e) => void approveGate(g.id, e.target.checked).catch((err) => showError(err, "保存确认门失败"))} />
-                {g.label}{g.approved ? <span className="ok">✓</span> : ""}
-              </label>
-            ))}
+            <div className="panel-h">确认门 <span className="panel-h-sub">人工只在此出手</span></div>
+            <div className="gate-list">
+              {project.confirmGates.map((g, i) => (
+                <label key={g.id} className={`gate-row${g.approved ? " done" : ""}`}>
+                  <span className="gate-no">{String(i + 1).padStart(2, "0")}</span>
+                  <input type="checkbox" checked={g.approved} disabled={offline}
+                    onChange={(e) => void approveGate(g.id, e.target.checked).catch((err) => showError(err, "保存确认门失败"))} />
+                  <span className="gate-label">{g.label}</span>
+                  <span className={g.approved ? "ok" : "faint"}>{g.approved ? "已确认" : "待确认"}</span>
+                </label>
+              ))}
+            </div>
 
-            <div className="panel-h">导入小说</div>
-            <textarea rows={4} placeholder="粘贴小说原文（识别章节数，保存到服务端）" value={novelText}
-              onChange={(e) => setNovelText(e.target.value)} />
-            <button style={{ marginTop: 6 }} disabled={!!busy || offline} onClick={() => void importNovel()}>
-              导入并登记到小说源节点
-            </button>
+            <details className="side-details">
+              <summary>导入小说</summary>
+              <textarea rows={4} placeholder="粘贴小说原文（识别章节数，保存到服务端）" value={novelText}
+                onChange={(e) => setNovelText(e.target.value)} />
+              <button style={{ marginTop: 6 }} disabled={!!busy || offline} onClick={() => void importNovel()}>
+                导入并登记到小说源节点
+              </button>
+            </details>
 
-            <div className="panel-h">供应商（BYOK，Key 只存服务端）</div>
-            {providers.map((pr) => (
-              <div key={pr.id} style={{ marginBottom: 12 }}>
-                <div>
-                  {pr.name} <span className="muted">{pr.channel}/{pr.group}</span>{" "}
-                  <span style={{ color: pr.hasKey ? "var(--ok)" : "var(--warn)", fontSize: 11 }}>
+            <details className="side-details">
+              <summary>供应商状态（BYOK）</summary>
+              {providers.length === 0 && <div className="muted">尚未配置供应商。</div>}
+              {providers.map((pr) => (
+                <div key={pr.id} className="provider-line">
+                  <span>{pr.name}</span>
+                  <span style={{ color: pr.hasKey ? "var(--ok)" : "var(--warn)" }}>
                     {pr.hasKey ? "Key 已配置" : "未配置 Key"}
                   </span>
                 </div>
-                {pr.model && <div className="muted" style={{ fontSize: 11 }}>模型 {pr.model}</div>}
-                <>
-                    <input type="password" autoComplete="off"
-                      placeholder={pr.hasKey ? "已配置（留空保留，填新值覆盖）" : "API Key（留空则不可用，不静默降档）"}
-                      value={keyDrafts[pr.id] ?? ""}
-                      onChange={(e) => setKeyDrafts((d) => ({ ...d, [pr.id]: e.target.value }))} />
-                    <div style={{ display: "flex", gap: 6, marginTop: 4, alignItems: "center" }}>
-                      <label style={{ display: "flex", gap: 4, alignItems: "center" }}>
-                        <input type="checkbox" style={{ width: "auto" }}
-                          checked={enabledDrafts[pr.id] ?? pr.enabled}
-                          onChange={(e) => setEnabledDrafts((d) => ({ ...d, [pr.id]: e.target.checked }))} />
-                        启用
-                      </label>
-                      <button disabled={!!busy || offline} onClick={() => void saveProvider(pr)}>保存到服务端</button>
-                      {pr.hasKey && (
-                        <button disabled={!!busy || offline} onClick={() => void clearProviderKey(pr)}>清除 Key</button>
-                      )}
-                    </div>
-                </>
-              </div>
-            ))}
+              ))}
+              {me?.role === "admin" && (
+                <div className="note" style={{ marginTop: 6 }}>配置一次、拉模型勾选与测试连通都在<a href="/providers">供应商配置中心</a>。</div>
+              )}
+            </details>
 
             <div className="panel-h">项目</div>
             <div className="btn-row" style={{ marginTop: 0 }}>
-              <button disabled={offline} onClick={() => void exportFile("json").catch((e) => showError(e, "导出失败"))}>导出项目 JSON</button>
-              <button disabled={offline} onClick={() => void exportFile("srt").catch((e) => showError(e, "导出失败"))}>导出字幕 SRT</button>
+              <button disabled={offline} onClick={() => void exportFile("json").catch((e) => showError(e, "导出失败"))}>导出 JSON</button>
+              <button disabled={offline} onClick={() => void exportFile("srt").catch((e) => showError(e, "导出失败"))}>导出 SRT</button>
             </div>
           </aside>
 
           <div className="canvas-stage">
             <div className="horizon" />
             <div className="canvas-toolbar">
-              <button disabled={!!busy || offline} onClick={() => void runQualityGates()}>跑质量门</button>
-              <button disabled={!!busy || offline} onClick={() => void doQuote(false)}>出报价单</button>
-              <button disabled={!!busy || offline} onClick={() => void doQuote(true)}>只重跑过期</button>
+              <button disabled={!!busy || offline} onClick={() => void runQualityGates()}>质量门</button>
+              <button disabled={!!busy || offline} onClick={() => void doQuote(false)}>报价单</button>
+              <button disabled={!!busy || offline} onClick={() => void doQuote(true)}>重跑过期</button>
               <select value={genProviderId} disabled={offline}
                 onChange={(e) => setGenProviderId(e.target.value)}
                 title="生成供应商（默认按用途路由；无 Key / 未配置会明确报错）">
-                <option value="">按用途路由（供应商配置中心）</option>
+                <option value="">按用途路由</option>
                 {providers.map((pr) => (
                   <option key={pr.id} value={pr.id}>
                     {pr.name}{!pr.hasKey ? "（无 Key）" : ""}
@@ -1399,8 +1397,8 @@ export default function Page() {
                   <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>
                 ))}
               </select>
-              <button disabled={!!busy || offline} onClick={() => void addNode()}>＋ 新增节点</button>
-              <button disabled={!!busy || offline} onClick={() => void tidyCanvas()}>一键整理画布</button>
+              <button disabled={!!busy || offline} onClick={() => void addNode()}>＋ 节点</button>
+              <button disabled={!!busy || offline} onClick={() => void tidyCanvas()}>整理画布</button>
               <button onClick={() => fitCanvas()}>适配全图</button>
               {failedTasks.length > 0 && (
                 <button disabled={!!busy || offline} onClick={() => void retryFailed()}>
@@ -1427,9 +1425,9 @@ export default function Page() {
               proOptions={{ hideAttribution: true }}
             >
               <Background gap={28} color="#22252f" />
-              <Controls position="bottom-left" style={{ marginBottom: 72 }} />
+              <Controls position="bottom-left" showInteractive={false} style={{ margin: "0 0 76px 14px" }} />
               <MiniMap pannable zoomable position="bottom-right"
-                style={{ width: 168, height: 108, marginBottom: 72 }}
+                style={{ width: 168, height: 108, margin: "0 14px 76px 0" }}
                 bgColor="#14161d" maskColor="rgba(9,10,15,.72)"
                 maskStrokeColor="rgba(216,178,94,.55)" nodeStrokeWidth={2}
                 nodeColor={(n) => n.type === "stage" ? "transparent"
@@ -1441,12 +1439,18 @@ export default function Page() {
               </div>
             )}
             <div className="process-rail">
-              {STAGES.map((s, i) => (
-                <span key={s.id} style={{ display: "inline-flex", alignItems: "center" }}>
-                  {i > 0 && <span className="dot">●</span>}
-                  <button onClick={() => focusStage(i)}>{s.label}</button>
-                </span>
-              ))}
+              {STAGES.map((s, i) => {
+                const count = visibleNodes.filter((n) => stageIndexForType(n.type) === i).length;
+                const active = !!selected && stageIndexForType(selected.type) === i;
+                return (
+                  <span key={s.id} style={{ display: "inline-flex", alignItems: "center" }}>
+                    {i > 0 && <span className="dot">●</span>}
+                    <button className={active ? "active" : ""} onClick={() => focusStage(i)}>
+                      {s.label}{count > 0 && <span className="rail-count">{count}</span>}
+                    </button>
+                  </span>
+                );
+              })}
             </div>
           </div>
 

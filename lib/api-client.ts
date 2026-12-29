@@ -157,7 +157,6 @@ export interface ProviderTemplate {
   adapters: Partial<Record<Purpose, string>>;
   channel: string; purposes: Purpose[];
   defaultBaseUrl: string;
-  models: { id: string; label?: string; purposes: Purpose[]; unitPrice?: number; unit?: string; note?: string }[];
   keyUrl: string; keyHint: string; script: string; testMode: "models" | "generate"; note?: string;
 }
 export interface ProviderInstance {

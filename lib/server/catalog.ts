@@ -103,7 +103,7 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
       { id: "doubao-seedance-1-0-lite-250428", purposes: ["video"], unitPrice: 0.12, unit: "元/秒" },
     ],
     keyUrl: "https://console.volcengine.com/ark", keyHint: "火山方舟控制台开通模型后创建 API Key，模型 ID 以控制台为准",
-    testMode: "generate", note: "无 /models 清单时用模板已知模型；提交+轮询取 video_url" }),
+    testMode: "generate", note: "无 /models 清单接口，模型列表不预置；提交+轮询取 video_url" }),
   t({ id: "minimax", name: "MiniMax", adapters: { video: "minimax-h3", voice: "minimax-tts" },
     channel: "官方直连", defaultBaseUrl: "https://api.minimax.chat/v1",
     models: [

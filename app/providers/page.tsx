@@ -28,55 +28,83 @@ function monogram(name: string): string {
 const testLine = (r: TestResult) =>
   `${r.ok ? "✓ 成功" : "✗ 失败"} · ${r.latencyMs}ms${r.modelCount !== undefined ? ` · 可用模型 ${r.modelCount} 个` : ""} · ${r.message}`;
 
-/** 模型勾选清单：按用途分组，勾选启用，每用途可选默认模型 */
+/** 模型下拉多选：只展示填 Key 后真实 /models 拉回的列表，未拉取为空 */
 function ModelChecklist({ models, defaultModels, onChange }: {
   models: ProviderModel[];
   defaultModels: Partial<Record<Purpose, string>>;
   onChange: (models: ProviderModel[], defaults: Partial<Record<Purpose, string>>) => void;
 }) {
-  const toggle = (id: string, enabled: boolean) => {
-    const next = models.map((m) => (m.id === id ? { ...m, enabled } : m));
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const enabled = models.filter((m) => m.enabled);
+  const shown = models.filter((m) => m.id.toLowerCase().includes(query.trim().toLowerCase()));
+  const apply = (next: ProviderModel[]) => {
     const defaults = { ...defaultModels };
     for (const p of PURPOSES) {
       if (!next.some((m) => m.enabled && m.purposes.includes(p) && m.id === defaults[p])) {
-        defaults[p] = next.find((m) => m.enabled && m.purposes.includes(p))?.id;
+        const first = next.find((m) => m.enabled && m.purposes.includes(p));
+        if (first) defaults[p] = first.id; else delete defaults[p];
       }
     }
     onChange(next, defaults);
   };
+  const toggle = (id: string, on: boolean) =>
+    apply(models.map((m) => (m.id === id ? { ...m, enabled: on } : m)));
   return (
-    <div className="prov-model-groups">
-      {PURPOSES.map((purpose) => {
-        const group = models.filter((m) => m.purposes.includes(purpose));
-        if (!group.length) return null;
-        return (
-          <div key={purpose} className="prov-model-group">
-            <div className="prov-model-group-head">
-              <strong>{PURPOSE_SHORT[purpose]}模型</strong>
-              <span>{group.filter((m) => m.enabled).length}/{group.length} 已启用</span>
-              <label className="prov-default-pick">
-                <span>默认</span>
-                <select value={defaultModels[purpose] ?? ""}
-                  onChange={(e) => onChange(models, { ...defaultModels, [purpose]: e.target.value })}>
-                  {group.filter((m) => m.enabled).map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
-                </select>
-              </label>
+    <div className="prov-model-picker">
+      <div className="prov-model-picker-head">
+        <span>模型</span>
+        <span className="muted">{models.length ? `已拉取 ${models.length} 个 · 已选 ${enabled.length} 个` : "尚未拉取"}</span>
+      </div>
+      <div className="prov-model-dropdown">
+        <button type="button" className="prov-model-trigger" disabled={!models.length}
+          aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span>{!models.length
+            ? "暂无模型 · 先填 Key 点「测试连通 / 拉取模型」"
+            : enabled.length ? enabled.map((m) => m.id).join("、") : "请选择要启用的模型"}</span>
+          <span aria-hidden>▾</span>
+        </button>
+        {open && models.length > 0 && (
+          <div className="prov-model-menu">
+            <div className="prov-model-menu-tools">
+              <input placeholder="搜索模型" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <button type="button" className="ghost" onClick={() => apply(models.map((m) => ({ ...m, enabled: true })))}>全选</button>
+              <button type="button" className="ghost" onClick={() => apply(models.map((m) => ({ ...m, enabled: false })))}>清空</button>
+              <button type="button" className="ghost" onClick={() => setOpen(false)}>完成</button>
             </div>
-            <div className="prov-model-list">
-              {group.map((m) => (
-                <label key={`${purpose}-${m.id}`} className={`prov-model-item${m.enabled ? " on" : ""}`}>
+            <div className="prov-model-options">
+              {shown.map((m) => (
+                <label key={m.id} className={`prov-model-option${m.enabled ? " on" : ""}`}>
                   <input type="checkbox" checked={m.enabled} onChange={(e) => toggle(m.id, e.target.checked)} />
                   <span className="prov-model-id">{m.id}</span>
-                  {defaultModels[purpose] === m.id && m.enabled && <span className="tag">默认</span>}
-                  {m.unitPrice !== undefined && <span className="muted">{m.unitPrice}{m.unit}</span>}
-                  {m.source === "template" && <span className="muted">模板已知</span>}
+                  <span className="prov-model-purposes">
+                    {m.purposes.map((p) => PURPOSE_SHORT[p]).join(" / ")}
+                    {m.unitPrice !== undefined ? ` · ${m.unitPrice}${m.unit ?? ""}` : ""}
+                  </span>
                 </label>
               ))}
+              {!shown.length && <p className="muted prov-model-none">没有匹配的模型</p>}
             </div>
           </div>
-        );
-      })}
-      {models.length === 0 && <p className="muted">暂无模型：填 Key 后点「测试连通」拉取，或保存后在卡片上「拉取模型」。</p>}
+        )}
+      </div>
+      {PURPOSES.some((p) => enabled.some((m) => m.purposes.includes(p))) && (
+        <div className="prov-model-defaults">
+          {PURPOSES.map((purpose) => {
+            const options = enabled.filter((m) => m.purposes.includes(purpose));
+            if (!options.length) return null;
+            return (
+              <label key={purpose} className="prov-field">
+                <span>{PURPOSE_SHORT[purpose]}默认模型</span>
+                <select value={defaultModels[purpose] ?? options[0].id}
+                  onChange={(e) => onChange(models, { ...defaultModels, [purpose]: e.target.value })}>
+                  {options.map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
+                </select>
+              </label>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -129,10 +157,8 @@ export default function ProvidersPage() {
   const pickTemplate = (templateId: string) => {
     const t = templates.find((x) => x.id === templateId);
     setForm({ ...form, templateId, baseUrl: t?.defaultBaseUrl ?? "", name: t?.name ?? "" });
-    setDraftModels((t?.models ?? []).map((m) => ({ ...m, enabled: true, source: "template" as const })));
-    setDraftDefaults(Object.fromEntries(PURPOSES
-      .map((p) => [p, t?.models.find((m) => m.purposes.includes(p))?.id])
-      .filter(([, v]) => v)));
+    setDraftModels([]);
+    setDraftDefaults({});
     setDraftTest(null);
   };
   useEffect(() => { if (templates.length && !form.baseUrl) pickTemplate(form.templateId); }, [templates]); // eslint-disable-line
@@ -176,7 +202,7 @@ export default function ProvidersPage() {
 
         {notice && <p className="prov-notice">{notice}</p>}
 
-        {sectionHead("01", "新建供应商", "选供应商 → 填 Key → 测试连通拉模型 → 勾选启用 → 保存")}
+        {sectionHead("01", "新建供应商", "选供应商 → 填 Key → 测试连通拉取模型 → 下拉勾选启用 → 保存")}
         <section className="prov-panel">
           <div className="prov-form-grid">
             <label className="prov-field">
@@ -197,12 +223,12 @@ export default function ProvidersPage() {
             <label className="prov-field">
               <span>接口地址 baseURL</span>
               <input placeholder="https://…" value={form.baseUrl}
-                onChange={(e) => { setForm({ ...form, baseUrl: e.target.value }); setDraftTest(null); }} />
+                onChange={(e) => { setForm({ ...form, baseUrl: e.target.value }); setDraftTest(null); setDraftModels([]); setDraftDefaults({}); }} />
             </label>
             <label className="prov-field">
               <span>API Key · 服务端保存不回显</span>
               <input placeholder="粘贴 Key（一个 Key 供全部用途）" type="password" value={form.apiKey}
-                onChange={(e) => { setForm({ ...form, apiKey: e.target.value }); setDraftTest(null); }} />
+                onChange={(e) => { setForm({ ...form, apiKey: e.target.value }); setDraftTest(null); setDraftModels([]); setDraftDefaults({}); }} />
             </label>
           </div>
           {tpl && (
@@ -247,7 +273,7 @@ export default function ProvidersPage() {
             onChange={(m, d) => { setDraftModels(m); setDraftDefaults(d); }} />
         </section>
 
-        {sectionHead("02", "已配置供应商", "状态灯：绿=可用 · 黄=缺 Key · 灰=已禁用；卡片内勾选模型、设默认、测试连通")}
+        {sectionHead("02", "已配置供应商", "状态灯：绿=可用 · 黄=缺 Key · 灰=已禁用；卡片内下拉勾选模型、设默认、测试连通")}
         <div className="prov-grid">
           {instances.map((inst) => {
             const ready = inst.enabled && inst.hasKey;
@@ -283,7 +309,7 @@ export default function ProvidersPage() {
                 </dl>
                 {result && <div className={`prov-test-result ${result.ok ? "ok" : "err"}`}>{testLine(result)}</div>}
                 <details className="prov-models-details">
-                  <summary>模型清单 · 勾选启用 / 设默认</summary>
+                  <summary>模型 · 下拉勾选 / 设默认</summary>
                   <ModelChecklist models={inst.models} defaultModels={inst.defaultModels}
                     onChange={(models, defaultModels) => void run("保存模型选择", async () => {
                       await api.updateProviderInstance(inst.id, { templateId: inst.templateId, models, defaultModels });

@@ -15,7 +15,7 @@ import {
 import { isProviderError, ProviderError } from "./errors";
 import {
   adapterIdForPurpose, deriveInstanceFields, enabledModelsFor, modelForPurpose,
-  normalizeInstance, seedModelsFromTemplate,
+  normalizeInstance,
 } from "./provider-migrate";
 import type {
   FallbackPolicy, ProviderInstance, ProviderModel, PurposeRoute, RouteTarget,
@@ -40,7 +40,7 @@ export function allInstances(db: Db): ProviderInstance[] {
       name: secret.name ?? tpl?.name ?? adapterId,
       channel: secret.channel ?? tpl?.channel ?? "", group: secret.group ?? "default",
       apiKey: secret.apiKey ?? "", baseUrl: secret.baseUrl ?? tpl?.defaultBaseUrl,
-      model: secret.model ?? tpl?.models[0]?.id,
+      model: secret.model,
       models: [], defaultModels: {},
       purposes: secret.purposes ?? tpl?.purposes ?? [],
       script: secret.script ?? `builtin:${adapterId}`,
@@ -113,7 +113,7 @@ export async function createInstance(input: InstanceInput): Promise<SanitizedIns
     channel: input.channel ?? tpl.channel, group: input.group?.trim() || "default",
     apiKey: input.apiKey ?? "", baseUrl: input.baseUrl ?? tpl.defaultBaseUrl,
     model: input.model,
-    models: input.models?.length ? validateModels(input.models, tpl) : seedModelsFromTemplate(tpl),
+    models: input.models?.length ? validateModels(input.models, tpl) : [],
     defaultModels: input.defaultModels ?? {},
     purposes: [], script: input.script ?? tpl.script, enabled: input.enabled ?? true,
     unitPriceOverride: input.unitPriceOverride ?? undefined,
@@ -231,14 +231,14 @@ function failureReason(status: number, body: string): string {
   return `请求失败 HTTP ${status}${snippet ? `：${snippet}` : ""}`;
 }
 
-/** 真实请求 /models 拉清单并归类；无清单端点的供应商回退模板已知模型（标注 source） */
+/** 真实请求 /models 拉清单并归类；无清单端点时返回空，不预置模板模型 */
 export async function fetchRemoteModels(
   inst: ProviderInstance, fetchFn?: FetchLike,
 ): Promise<ProviderModel[]> {
   const tpl = templateById(inst.templateId);
   const req = modelsRequest({ templateId: inst.templateId, baseUrl: inst.baseUrl, apiKey: inst.apiKey });
   if (!req || tpl?.testMode === "generate") {
-    return tpl ? seedModelsFromTemplate(tpl) : inst.models;
+    return [];
   }
   const doFetch: FetchLike = fetchFn ?? ((i, init) => fetch(i, init));
   let res: Response;
@@ -262,7 +262,7 @@ export async function fetchRemoteModels(
       .map((m: any) => String(m?.id ?? m?.name ?? "").replace(/^models\//, ""))
       .filter(Boolean);
   } catch { /* 非 JSON 按空清单处理 */ }
-  if (!ids.length) return tpl ? seedModelsFromTemplate(tpl) : [];
+  if (!ids.length) return [];
   const known = new Map((tpl?.models ?? []).map((m) => [m.id, m]));
   return [...new Set(ids)].map((id) => {
     const k = known.get(id);
@@ -275,8 +275,8 @@ export async function fetchRemoteModels(
 }
 
 /**
- * 拉取并保存模型清单：保留用户已有勾选，新模型默认启用，
- * 模板已知但清单未返回的模型保留（source=template，默认不启用以免误选不存在的模型）。
+ * 拉取并保存模型清单：只保留本次 /models 真实返回的模型（保留已有勾选，
+ * 新模型默认启用）与用户手动模型；模板预置模型不进清单。
  */
 export async function syncInstanceModels(
   id: string, opts: { fetchFn?: FetchLike } = {},
@@ -294,7 +294,7 @@ export async function syncInstanceModels(
       merged.set(m.id, { ...m, enabled: prevEnabled.get(m.id) ?? true });
     }
     for (const m of base.models) {
-      if (!merged.has(m.id)) merged.set(m.id, { ...m, enabled: m.source === "manual" ? m.enabled : false });
+      if (!merged.has(m.id) && m.source === "manual") merged.set(m.id, m);
     }
     base.models = [...merged.values()];
     base.lastModelsSyncAt = new Date().toISOString();
@@ -336,8 +336,8 @@ export async function testDraftConnection(
       // 无 /models 清单的视频类供应商：只做轻量探活说明，不发付费生成
       return {
         instanceId: "draft", ok: true, mode: "generate", latencyMs: Date.now() - started,
-        modelCount: tpl.models.length, models: seedModelsFromTemplate(tpl),
-        message: `${tpl.name} 无模型清单接口，已按模板载入 ${tpl.models.length} 个已知模型；Key 有效性将在首次生成时验证（避免测试产生费用）`,
+        modelCount: 0, models: [],
+        message: `${tpl.name} 无模型清单接口，模型列表为空（不预置模板模型）；Key 有效性将在首次生成时验证（避免测试产生费用）`,
       };
     }
     const { models, latencyMs } = await probeModels(

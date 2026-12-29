@@ -112,6 +112,7 @@ describe("供应商配置中心", () => {
 
     const inst = await createInstance({
       templateId: "openai", name: "聚合A", group: "main",
+      models: [{ id: "gpt-4o-mini", purposes: ["text"], enabled: true, source: "remote" }],
       apiKey: "sk-secret-123", baseUrl: "https://gw.example.com/v1", model: "gpt-4o-mini",
     });
     expect(inst.hasKey).toBe(true);
@@ -185,6 +186,7 @@ describe("执行队列与路由执行", () => {
   it("主实例失败按策略切备用并记录用量（不静默）", async () => {
     const bad = await createInstance({
       templateId: "openai", name: "坏渠道", apiKey: "sk-bad",
+      models: [{ id: "gpt-4o-mini", purposes: ["text"], enabled: true, source: "remote" }],
       baseUrl: "http://127.0.0.1:9/v1", maxRetries: 0, timeoutMs: 1500,
     });
     await setRouting({
@@ -260,6 +262,7 @@ describe("阶段执行引擎", () => {
     // 用 updateDb 注入一个指向不可达地址的实例会失败；这里验证失败明确报错不落脏数据
     const inst = await createInstance({
       templateId: "openai", name: "假网关", apiKey: "sk-x",
+      models: [{ id: "gpt-4o-mini", purposes: ["text"], enabled: true, source: "remote" }],
       baseUrl: "http://127.0.0.1:9/v1", maxRetries: 0, timeoutMs: 1200,
     });
     await setRouting({ text: { primaryInstanceId: inst.id, fallbackInstanceIds: [], fallbackPolicy: "never" } });
