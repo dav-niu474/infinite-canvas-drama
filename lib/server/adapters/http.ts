@@ -8,7 +8,7 @@ import type { AdapterConfig, AdapterKind, BuiltRequest, FetchLike, GenerateInput
 
 export const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** 无 Key 明确报错，绝不静默降档 Mock（Mock 只能显式选 mock 适配器） */
+/** 无 Key 明确报错，绝不虚拟生成 */
 export function requireApiKey(config: AdapterConfig, providerId: string): string {
   const key = config.apiKey?.trim();
   if (!key) throw missingKeyError(providerId);

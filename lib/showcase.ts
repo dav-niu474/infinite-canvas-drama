@@ -8,7 +8,7 @@ import { withDefaultSourceTags } from "./source-tags";
  * 展示层纯函数与内容生成器（真实图片在 public/assets、无随机不确定性）：
  * 海报/三视图/场景/道具/分镜帧映射 / 封面配色 / 宣传语 / 主演提取 / 十阶段布局 / 防重叠 / 分集真实内容 / 五件套初稿 /
  * 新建项目骨架 / 演示案例《长安夜行人》。
- * 生成内容为 Mock 初稿（界面明说），真实生成仍走服务端 API + 供应商。
+ * 骨架为模板初稿（界面明说），真实生成走服务端 API + 已配置供应商。
  */
 
 /* ---------------- 封面配色与宣传语 ---------------- */
@@ -232,7 +232,7 @@ export function findFreeSlot(
 /* ---------------- 真实视觉资产（public/assets） ----------------
  * 全站真实图片映射：海报按标题（渡口/长安）匹配，新建项目按题材用
  * generic 海报或场景图；角色三视图横排整图完整显示，头像裁左三分之一。
- * 生成仍为 Mock 时界面明说，图片为演示视觉资产，不冒充生成结果。 */
+ * 图片为演示视觉资产，不冒充生成结果；生成须配置真实供应商。 */
 
 export const ASSETS = {
   posterDukou: "/assets/poster-dukou.jpg",
@@ -568,14 +568,13 @@ const LANE_BY_TYPE: Record<NodeType, LaneId> = {
 };
 
 export const DEFAULT_PROVIDERS: ProviderConfig[] = [
-  { id: "mock", name: "Mock 生成器（无 Key 演示）", channel: "local", group: "demo", apiKey: "", purposes: ["text", "image", "video", "voice"], script: "builtin:mock", enabled: true },
   { id: "seedance", name: "Seedance（火山方舟 BYOK）", channel: "volcengine-ark", group: "video", apiKey: "", purposes: ["video"], script: "builtin:seedance", enabled: false },
   { id: "minimax-h3", name: "MiniMax H3（BYOK）", channel: "minimax", group: "video", apiKey: "", purposes: ["video"], script: "builtin:minimax-h3", enabled: false },
   { id: "tts", name: "TTS 配音（BYOK）", channel: "custom", group: "voice", apiKey: "", purposes: ["voice"], script: "builtin:tts", enabled: false },
 ];
 
 /**
- * 新建项目骨架（Mock 初稿，明说）：五件套 + 角色/场景/道具 + 剧本节拍 + 站位 +
+ * 新建项目骨架（模板初稿，明说）：五件套 + 角色/场景/道具 + 剧本节拍 + 站位 +
  * 3 段分镜与对应 3 个视频节点 + 配音/剪辑/QC，集列表带真实梗概。
  * 结构与质量门/报价口径对齐：报价按分镜段+配音计，视频节点随分镜段生成同步完成。
  */
@@ -590,7 +589,7 @@ export function buildSkeletonProject(input: SkeletonInput): Project {
     handwritten: input.handwritten, novelText: input.novelText,
   });
   const novelText = input.novelText?.trim()
-    || `（Mock 初稿：尚未粘贴小说原文，已按《${stripTitle(input.title)}》题材生成五件套与分集梗概，粘贴原文后可重新导入覆盖。）`;
+    || `（模板初稿：尚未粘贴小说原文，已按《${stripTitle(input.title)}》题材生成五件套与分集梗概，粘贴原文后可重新导入覆盖；配置文本供应商后可真实拆解。）`;
   const chapters = (novelText.match(/第[0-9一二三四五六七八九十百千]+章/g) ?? []).length;
 
   let seq = 0;
@@ -610,17 +609,17 @@ export function buildSkeletonProject(input: SkeletonInput): Project {
     buildOutlineData(input, contents, leads, sceneName, propName));
   const charNodes = leads.map((l, i) => mk("character", `${l.name}（${l.role}）`, {
     profile: l.profile, role: l.role, anchorVersion: 1,
-    anchor: "正面全身锚点图 v1（Mock 占位）",
+    anchor: "正面全身锚点图 v1（待真实生图）",
     views: ["正面全身", "90°侧面", "背面全身"],
     voicePrompt: i === 0 ? "lead voice, calm and clear" : "supporting voice, natural",
     consistencyLock: true,
   }));
   const scene = mk("scene", sceneName, {
     anchors: input.sceneAnchors ?? ["标志性门头", "地面纹理", "固定光源", "背景轮廓"],
-    lightingVariants: ["日景", "夜景"], emptyShot: "空景图 v1（无人，Mock 占位）",
+    lightingVariants: ["日景", "夜景"], emptyShot: "空景图 v1（无人，待真实生图）",
   });
   const prop = mk("prop", propName, {
-    variants: ["完好", "特写"], scalePhrase: "palm-sized object", whiteBg: "白底图 v1（无手，Mock 占位）",
+    variants: ["完好", "特写"], scalePhrase: "palm-sized object", whiteBg: "白底图 v1（无手，待真实生图）",
   });
   const beats = input.scriptBeats ?? [
     { kind: "action", text: `${leads[0].name}走进${sceneName}，目光落在${propName}上` },
@@ -660,7 +659,7 @@ export function buildSkeletonProject(input: SkeletonInput): Project {
   }, "idle"));
   const videos = segments.map((s, i) => mk("video", `视频 ${i + 1} · 对应分镜段 ${i + 1}`, {
     duration: s.data.duration, segmentId: s.id, aspect: input.aspect,
-    prompt: segFrames[i], mock: true,
+    prompt: segFrames[i],
   }, "idle"));
   const voice = mk("voice", "配音 · 第1集台词", {
     lines: beats.filter((b) => b.kind !== "action")
@@ -749,7 +748,7 @@ export function changanDemoProject(): Project {
     sceneName: "长安夜街", propName: "铜更牌",
     sceneAnchors: ["西市牌楼", "青石板巷", "更楼灯火", "坊墙转角"],
     handwritten: CHANGAN_EPISODES,
-    adaptation: "《长安夜行人》按古装悬疑改编：12 集一案到底，铜更牌贯穿全剧；每集三更开场、悬念收尾，裴行之查案线与沈砚旧伤线双线并行，老刘的夜街规矩是破局钥匙。演示案例全程 Mock 生成，不产生真实费用。",
+    adaptation: "《长安夜行人》按古装悬疑改编：12 集一案到底，铜更牌贯穿全剧；每集三更开场、悬念收尾，裴行之查案线与沈砚旧伤线双线并行，老刘的夜街规矩是破局钥匙。演示案例生成走已配置的真实供应商，未配置时明确报错引导配置。",
     scriptBeats: [
       { kind: "action", text: "三更梆子响，老刘提灯拐进西市后巷，脚下绊到一具尸体" },
       { kind: "dialogue", speaker: "老刘", text: "这牌子……不该在死人手里。" },
@@ -787,9 +786,9 @@ export const GUIDE_STEPS: GuideStep[] = [
   { id: "skeleton", title: "拍板骨架", desc: "打开大纲五件套企划案：改编说明、人物表、爽点节奏曲线、分集梗概、资产清单。确认无误后勾上「骨架拍板」确认门。", action: "看五件套并拍板" },
   { id: "anchor", title: "定锚点", desc: "进画布看角色列：裴行之/沈砚/老刘的完整三视图与锚点版本。锚点定版后勾上「锚点确认」，下游生成都引用它保一致性。", action: "看角色锚点并确认" },
   { id: "gates", title: "剧本分镜质量门", desc: "跑一遍质量门：五件套齐全、节拍认领全覆盖、段时长与切时长硬门、资产缺图清单。全部通过才允许报价。", action: "跑质量门" },
-  { id: "quote", title: "报价批准", desc: "出报价单：3 段视频 + 配音逐项列明单价与小计，对照预算。批准前不花一分钱；演示走 Mock，金额只记账不真实扣费。", action: "出报价单" },
-  { id: "generate", title: "生成", desc: "批准报价后 Mock 生成：分镜段逐段生成 take，对应视频节点同步完成，费用逐笔入账。重复批准同一报价不会二次扣费。", action: "批准并 Mock 生成" },
-  { id: "qc", title: "剪辑 QC", desc: "素材齐后跑剪辑与 QC 节点：多轨时间线合成、一致性抽帧、字幕对齐、黑帧检查（Mock 合成）。", action: "跑剪辑与 QC" },
+  { id: "quote", title: "报价批准", desc: "出报价单：3 段视频 + 配音逐项列明单价与小计，对照预算。批准前不花一分钱；批准后按用途路由的真实供应商生成并真实计费，未配置会明确报错。", action: "出报价单" },
+  { id: "generate", title: "生成", desc: "批准报价后按用途路由真实生成：分镜段逐段生成 take，对应视频节点同步完成，费用逐笔入账。未配置视频/配音供应商时停在此步并引导配置。重复批准同一报价不会二次扣费。", action: "批准并真实生成" },
+  { id: "qc", title: "剪辑 QC", desc: "素材齐后跑剪辑与 QC 节点：多轨时间线合成、一致性抽帧、字幕对齐、黑帧检查；剪辑素材未齐时只给合成计划，不假装成片。", action: "跑剪辑与 QC" },
   { id: "export", title: "成片导出", desc: "导出项目包 JSON 与字幕 SRT，勾上「成片复核」确认门，第 1 集标记完成。至此一条完整流水线走通。", action: "导出并完成" },
 ];
 
@@ -808,7 +807,7 @@ export const PITCH_SECTIONS: PitchSection[] = [
 ];
 
 export interface SellingPoint { title: string; body: string }
-/** 卖点三卡：题材红利 / 爽点机制 / 视觉风格，按题材生成（Mock 初稿口径） */
+/** 卖点三卡：题材红利 / 爽点机制 / 视觉风格，按题材生成（模板初稿口径） */
 export function sellingPoints(input: {
   title: string; genre: string; episodes: number; episodeSeconds: number; style?: string;
   contents?: EpisodeContent[];

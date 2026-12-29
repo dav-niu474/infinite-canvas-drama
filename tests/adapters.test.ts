@@ -429,9 +429,9 @@ describe("错误分类与重试", () => {
   });
 });
 
-/* ---------- 注册表 / 无 Key / Mock ---------- */
+/* ---------- 注册表 / 无 Key ---------- */
 
-describe("注册表、无 Key 与 Mock", () => {
+describe("注册表与无 Key", () => {
   it("十个适配器 id 全部可取，kind 标注正确", () => {
     const expected: Record<string, string[]> = {
       "openai-text": ["text"],
@@ -443,7 +443,6 @@ describe("注册表、无 Key 与 Mock", () => {
       "minimax-h3": ["video"],
       "minimax-tts": ["voice"],
       "openai-tts": ["voice"],
-      mock: ["text", "image", "video", "voice"],
     };
     for (const [id, kinds] of Object.entries(expected)) {
       expect(getAdapter(id).id).toBe(id);
@@ -461,7 +460,7 @@ describe("注册表、无 Key 与 Mock", () => {
     }
   });
 
-  it("无 Key 明确抛 missing_key（不联网、不降档 Mock）", async () => {
+  it("无 Key 明确抛 missing_key（不联网、不虚拟生成）", async () => {
     for (const id of ["openai-text", "anthropic", "gemini-text", "seedance", "minimax-h3", "minimax-tts"]) {
       const { calls, fetchFn } = mockFetch([]);
       const kind = getAdapter(id).kinds[0];
@@ -479,24 +478,7 @@ describe("注册表、无 Key 与 Mock", () => {
     ).rejects.toMatchObject({ code: "invalid_request" });
   });
 
-  it("Mock 显式开关：无 Key、不联网、确定性 mock:// 输出", async () => {
-    const { calls, fetchFn } = mockFetch([]);
-    const a = await getAdapter("mock").generate(
-      input({ kind: "video", prompt: "同一镜头" }),
-      cfg(fetchFn, { apiKey: "" }),
-    );
-    const b = await getAdapter("mock").generate(
-      input({ kind: "video", prompt: "同一镜头" }),
-      cfg(fetchFn, { apiKey: "" }),
-    );
-    const c = await getAdapter("mock").generate(
-      input({ kind: "video", prompt: "不同镜头" }),
-      cfg(fetchFn, { apiKey: "" }),
-    );
-    expect(a.output).toMatch(/^mock:\/\/video\/[0-9a-f]{8}\.mp4$/);
-    expect(a.output).toBe(b.output);
-    expect(a.output).not.toBe(c.output);
-    expect(a.costEstimate).toBe(0);
-    expect(calls).toHaveLength(0);
+  it("生产注册表无虚拟生成器：mock id 明确报错", () => {
+    expect(() => getAdapter("mock")).toThrowError(/未知供应商适配器/);
   });
 });

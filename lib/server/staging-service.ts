@@ -8,11 +8,11 @@ import { uid } from "../types";
 import { getAdapter } from "./adapters";
 import { recognizeSceneImage } from "./adapters/vision";
 import { badRequest, notFound } from "./http";
-import { resolveRoute } from "./provider-center";
+import { allInstances, assertInstanceReady, resolveRoute } from "./provider-center";
 import { readDb, updateProject } from "./store";
 
 /**
- * 开场站位服务：认图（多模态/Mock）→ 俯视拖拽保存 → 走位句程序生成 →
+ * 开场站位服务：认图（真实多模态模型）→ 俯视拖拽保存 → 走位句程序生成 →
  * 下游分镜标过期。保存即重算走位句，模型/前端不许手写走位句。
  */
 function stagingNodeOf(p: Project) {
@@ -85,8 +85,8 @@ export async function saveStaging(
 }
 
 /**
- * 认图：providerId 显式选实例/适配器（含 mock），缺省走 text 用途路由；
- * 路由未配置明确报错，绝不静默 Mock。真实识图须传 imageUrl。
+ * 认图：providerId 显式选真实实例/适配器，缺省走 text 用途路由；
+ * 未配置真实多模态模型或未传 imageUrl 明确报错，不推算草稿。
  */
 export async function recognizeStaging(
   projectId: string,
@@ -99,11 +99,12 @@ export async function recognizeStaging(
   const sceneName = scene?.title.replace(/[（(].*?[）)]/g, "") ?? "场景";
   const anchors = (scene?.data.anchors as string[]) ?? [];
 
-  let adapterId = "mock";
+  let adapterId = "";
   let config: { apiKey: string; baseUrl?: string; model?: string } = { apiKey: "" };
   if (input.providerId) {
-    const inst = db.providerInstances.find((i) => i.id === input.providerId);
+    const inst = allInstances(db).find((i) => i.id === input.providerId);
     if (inst) {
+      assertInstanceReady(inst);
       adapterId = inst.adapterId;
       config = { apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: input.model ?? inst.model };
     } else {

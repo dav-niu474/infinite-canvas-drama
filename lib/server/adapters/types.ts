@@ -1,9 +1,4 @@
-/**
- * 服务端供应商适配器统一接口。
- * 注意与 lib/providers.ts 里前端 Mock 骨架的同名 ProviderAdapter 是两套：
- * 那边是 (Project, Node) 领域入参，这边是协议无关的 (kind, prompt) 入参，
- * 由路由层把节点编译成 prompt/references 后调用。集成时请别名导入避免混淆。
- */
+/** 服务端供应商适配器统一接口：协议无关的 (kind, prompt) 入参，由路由层编译节点后调用。 */
 
 export type AdapterKind = "text" | "image" | "video" | "voice";
 
@@ -39,7 +34,7 @@ export interface GenerateOutput {
   usage?: GenerateUsage;
 }
 
-/** 可注入的 fetch（单测 mock / 代理），签名与全局 fetch 兼容的子集 */
+/** 可注入的 fetch（测试替身 / 代理），签名与全局 fetch 兼容的子集 */
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface AdapterConfig {

@@ -1,11 +1,10 @@
 /**
  * 服务端供应商适配器注册表。
  * 用法：const adapter = getAdapter(providerId); await adapter.generate(input, { apiKey, baseUrl?, model? })
- * 无 Key 时真实适配器抛 ProviderError(missing_key)；Mock 必须显式选 "mock"。
+ * 无 Key / 未配置时明确抛错，绝不虚拟生成。
  */
 import { ProviderError } from "../errors";
 import { geminiImageAdapter, openAIImageAdapter } from "./image";
-import { mockAdapter } from "./mock";
 import { anthropicAdapter, geminiTextAdapter, openAITextAdapter } from "./text";
 import type { ProviderAdapter } from "./types";
 import { minimaxH3Adapter, seedanceAdapter } from "./video";
@@ -30,7 +29,6 @@ export const ADAPTERS: Record<string, ProviderAdapter> = {
   pixverse: pixverseAdapter,
   runway: runwayAdapter,
   elevenlabs: elevenLabsAdapter,
-  mock: mockAdapter,
 };
 
 export const ADAPTER_IDS = Object.keys(ADAPTERS);

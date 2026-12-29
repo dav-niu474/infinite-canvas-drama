@@ -8,8 +8,8 @@ type Ctx = { params: Promise<{ id: string }> };
 
 /**
  * 认图：{ imageUrl?, providerId?, model? }
- * providerId="mock" 返回示例识别（readFrom=prompt 草稿）；真实多模态须传 imageUrl，
- * 缺省走 text 用途路由，未配置明确报错不静默 Mock。
+ * 真实多模态须传 imageUrl；缺省走 text 用途路由，
+ * 未配置真实多模态模型明确报错，不推算草稿。
  */
 export async function POST(req: Request, ctx: Ctx) {
   return handle(async () => {

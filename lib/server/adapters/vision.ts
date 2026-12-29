@@ -1,4 +1,4 @@
-import { mockRecognizeScene, type RecognizedItem } from "../../staging";
+import type { RecognizedItem } from "../../staging";
 import { ProviderError } from "../errors";
 import type { AdapterConfig, ProviderAdapter } from "./types";
 
@@ -6,10 +6,10 @@ import type { AdapterConfig, ProviderAdapter } from "./types";
  * 多模态识图适配器（开场站位认图）：
  * 走文本用途的多模态模型（OpenAI 兼容/Anthropic/Gemini 的 references 图片通道），
  * 要求模型只认图里真有的、能站能坐的东西，输出结构化 JSON 后程序校验。
- * Mock 显式选择时返回示例识别并标 readFrom=prompt 草稿，不冒充真看图。
+ * 无真实多模态模型 / 无场景图时明确报错，不推算草稿。
  */
 export interface RecognizeInput {
-  /** 场景图 URL 或 data URI；Mock 可缺省 */
+  /** 场景图 URL 或 data URI，必填 */
   imageUrl?: string;
   sceneName: string;
   anchors?: string[];
@@ -89,12 +89,8 @@ export async function recognizeSceneImage(
   config: AdapterConfig,
   input: RecognizeInput,
 ): Promise<RecognizeOutput> {
-  if (adapter.id === "mock") {
-    const mock = mockRecognizeScene({ sceneName: input.sceneName, anchors: input.anchors });
-    return { ...mock, model: config.model ?? adapter.defaultModel };
-  }
   if (!input.imageUrl) {
-    throw new ProviderError("invalid_request", "真实识图需要场景图 imageUrl（URL 或 data URI）", {
+    throw new ProviderError("invalid_request", "识图需要场景图 imageUrl（URL 或 data URI），且文本用途须配置真实多模态模型", {
       providerId: adapter.id,
     });
   }

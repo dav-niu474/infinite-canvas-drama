@@ -76,7 +76,7 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--g
   backdrop-filter: blur(4px); white-space: nowrap;
 }
 .tag.plain { border-color: rgba(240, 234, 217, .28); color: rgba(240, 234, 217, .88); background: rgba(10, 11, 15, .42); }
-.mock-note { font-size: 11px; color: var(--faint); letter-spacing: .5px; line-height: 1.7; }
+.note { font-size: 11px; color: var(--faint); letter-spacing: .5px; line-height: 1.7; }
 
 /* ---------- 头像：裁三视图左三分之一（正面人物） ---------- */
 .avatar {

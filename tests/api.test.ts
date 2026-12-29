@@ -32,6 +32,7 @@ import { GET as srtGET } from "@/app/api/projects/[id]/export/srt/route";
 import { __resetStoreForTests, updateTask } from "@/lib/server/store";
 import { setupAdminCookie } from "./auth-helper";
 import { createTask, runTask } from "@/lib/server/tasks";
+import { FAKE_PROVIDER_ID, installFakeProvider } from "./fake-provider";
 
 let dataDir: string;
 let cookie = "";
@@ -66,6 +67,7 @@ beforeAll(async () => {
   process.env.ICD_DATA_DIR = dataDir;
   await __resetStoreForTests();
   cookie = await setupAdminCookie();
+  await installFakeProvider();
 });
 
 afterAll(async () => {
@@ -152,7 +154,7 @@ describe("数据层 + 任务系统 + REST API", () => {
     expect(updated.providers.every((p: any) => p.apiKey === "")).toBe(true);
   });
 
-  it("quote → approve(mock, wait) → 任务 succeeded → ledger 有账且与报价对齐", async () => {
+  it("quote → approve(测试假供应商, wait) → 任务 succeeded → ledger 有账且与报价对齐", async () => {
     const quote = await data(await quotePOST(
       req("POST", `/api/projects/${projectId}/quote`, {}), ctx({ id: projectId }),
     ), 201);
@@ -162,7 +164,7 @@ describe("数据层 + 任务系统 + REST API", () => {
     expect(quoteTotal).toBeGreaterThan(0);
 
     const approved = await data(await approvePOST(
-      req("POST", `/api/projects/${projectId}/quote/${quoteId}/approve`, { providerId: "mock", wait: true }),
+      req("POST", `/api/projects/${projectId}/quote/${quoteId}/approve`, { providerId: FAKE_PROVIDER_ID, wait: true }),
       ctx({ id: projectId, quoteId }),
     ));
     expect(approved.quote.status).toBe("executed");
@@ -183,12 +185,12 @@ describe("数据层 + 任务系统 + REST API", () => {
     const seg = project.nodes.find((n: any) => n.id === segmentId);
     expect(seg.status).toBe("completed");
     expect(seg.takes).toHaveLength(1);
-    expect(seg.takes[0].output).toContain("mock://video/");
+    expect(seg.takes[0].output).toContain("https://example.com/test-fake/video.mp4");
   });
 
   it("重复 approve 不重复扣费、不重复建任务", async () => {
     const again = await data(await approvePOST(
-      req("POST", `/api/projects/${projectId}/quote/${quoteId}/approve`, { providerId: "mock", wait: true }),
+      req("POST", `/api/projects/${projectId}/quote/${quoteId}/approve`, { providerId: FAKE_PROVIDER_ID, wait: true }),
       ctx({ id: projectId, quoteId }),
     ));
     expect(again.alreadyExecuted).toBe(true);
@@ -224,9 +226,9 @@ describe("数据层 + 任务系统 + REST API", () => {
     const tasks = await data(await projectTasksGET(req("GET", `/api/projects/${projectId}/tasks`), ctx({ id: projectId })));
     expect(tasks.some((t: any) => t.quoteId === staleQuote.id)).toBe(false);
 
-    // 改用 mock 批准成功，分镜回到 completed 并多一个 take
+    // 改用测试假供应商批准成功，分镜回到 completed 并多一个 take
     const approved = await data(await approvePOST(
-      req("POST", `/api/projects/${projectId}/quote/${staleQuote.id}/approve`, { providerId: "mock", wait: true }),
+      req("POST", `/api/projects/${projectId}/quote/${staleQuote.id}/approve`, { providerId: FAKE_PROVIDER_ID, wait: true }),
       ctx({ id: projectId, quoteId: staleQuote.id }),
     ));
     expect(approved.tasks[0].status).toBe("succeeded");
@@ -245,11 +247,11 @@ describe("数据层 + 任务系统 + REST API", () => {
   it("单节点 generate 幂等：同 idempotencyKey 不重复生成/扣费；异步任务可轮询", async () => {
     const before = await data(await ledgerGET(req("GET", `/api/projects/${projectId}/ledger`), ctx({ id: projectId })));
     const first = await data(await generatePOST(req("POST", `/api/projects/${projectId}/generate`, {
-      nodeId: segmentId, providerId: "mock", idempotencyKey: "gen-fixed-1", wait: true,
+      nodeId: segmentId, providerId: FAKE_PROVIDER_ID, idempotencyKey: "gen-fixed-1", wait: true,
     }), ctx({ id: projectId })), 201);
     expect(first.status).toBe("succeeded");
     const second = await data(await generatePOST(req("POST", `/api/projects/${projectId}/generate`, {
-      nodeId: segmentId, providerId: "mock", idempotencyKey: "gen-fixed-1", wait: true,
+      nodeId: segmentId, providerId: FAKE_PROVIDER_ID, idempotencyKey: "gen-fixed-1", wait: true,
     }), ctx({ id: projectId })));
     expect(second.id).toBe(first.id);
     const after = await data(await ledgerGET(req("GET", `/api/projects/${projectId}/ledger`), ctx({ id: projectId })));
@@ -257,7 +259,7 @@ describe("数据层 + 任务系统 + REST API", () => {
 
     // 不带 wait：后台执行，轮询 GET /api/tasks/[id] 到 succeeded
     const asyncTask = await data(await generatePOST(req("POST", `/api/projects/${projectId}/generate`, {
-      nodeId: voiceId, providerId: "mock",
+      nodeId: voiceId, providerId: FAKE_PROVIDER_ID,
     }), ctx({ id: projectId })), 201);
     let status = asyncTask.status;
     for (let i = 0; i < 50 && status !== "succeeded"; i++) {
@@ -270,7 +272,7 @@ describe("数据层 + 任务系统 + REST API", () => {
 
   it("取消 queued 任务；失败任务 retry 与 retry-failed 只续跑失败段", async () => {
     const { task: queued } = await createTask({
-      projectId, kind: "text", providerId: "mock", prompt: "待取消",
+      projectId, kind: "text", providerId: FAKE_PROVIDER_ID, prompt: "待取消",
     });
     const cancelled = await data(await taskCancelPOST(
       req("POST", `/api/tasks/${queued.id}/cancel`), ctx({ id: queued.id }),
@@ -357,7 +359,7 @@ describe("数据层 + 任务系统 + REST API", () => {
   });
 
   it("断线恢复：重启后 running 任务标 failed(interrupted, retryable)，数据不丢", async () => {
-    const { task } = await createTask({ projectId, kind: "text", providerId: "mock", prompt: "重启中断" });
+    const { task } = await createTask({ projectId, kind: "text", providerId: FAKE_PROVIDER_ID, prompt: "重启中断" });
     await updateTask(task.id, (t) => { t.status = "running"; });
     await __resetStoreForTests(); // 模拟服务重启：清缓存重新加载 db.json
     const recovered = await data(await taskGET(req("GET", `/api/tasks/${task.id}`), ctx({ id: task.id })));

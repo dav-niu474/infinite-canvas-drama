@@ -1,6 +1,6 @@
 /**
  * 服务执行引擎：阶段执行器（六阶段文本 + 锚点/视频/配音/剪辑/QC）。
- * - 文本阶段走用途路由 text（真实 LLM 或显式 Mock），提示词模板可编辑，
+ * - 文本阶段走用途路由 text（真实 LLM），提示词模板可编辑，
  *   输出 JSON 解析后写回节点；解析失败明确报错不落脏数据。
  * - 媒体阶段建持久化任务走队列（并发/限流/重试/备用切换/用量对账在 tasks.ts）。
  * - 剪辑为 ffmpeg 合成接口：有本地素材文件且 ffmpeg 可用时真合成，
@@ -82,16 +82,6 @@ async function runTextStage(
     prompt, stage, routePurpose: "text",
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
   };
-  // Mock 文本不产 JSON：显式说明并保留现有初稿，不假装拆解成功
-  const db = await readDb();
-  const primaryId = db.routing.text.primaryInstanceId;
-  if (primaryId === "mock") {
-    return {
-      stage, label: STAGE_LABEL[stage], status: "planned",
-      message: "文本用途当前路由到 Mock：保留现有初稿。配置真实文本供应商并在路由中选中后，本阶段将真实调用 LLM 拆解。",
-      nodeIds: [], taskIds: [], costEstimate: 0, costActual: 0, instanceId: "mock",
-    };
-  }
   const routed = await executeRouted(task);
   const json = extractJson(routed.output.output);
   if (!json) {
@@ -335,7 +325,7 @@ function summarizeMedia(
   };
 }
 
-/** 剪辑合成：ffmpeg 接口。素材为远程 URL/Mock 占位时只给合成计划，不假装成片 */
+/** 剪辑合成：ffmpeg 接口。素材为远程 URL 时只给合成计划，不假装成片 */
 async function runEditorStage(project: Project): Promise<StageResult> {
   const editor = nodeOf(project, "editor");
   const videos = nodesOf(project, "video");
@@ -345,7 +335,7 @@ async function runEditorStage(project: Project): Promise<StageResult> {
     return { nodeId: v.id, title: v.title, output: take?.output ?? null };
   });
   const voiceTake = voice && voice.activeTakeIndex >= 0 ? voice.takes[voice.activeTakeIndex] : undefined;
-  const localFiles = inputs.filter((i) => i.output && !/^(mock|https?|data):/.test(i.output));
+  const localFiles = inputs.filter((i) => i.output && !/^(https?|data):/.test(i.output));
   let ffmpegAvailable = false;
   try {
     // 动态 import：Cloudflare Workers 无子进程，静态 import 会让打包/运行期报错；
@@ -362,7 +352,7 @@ async function runEditorStage(project: Project): Promise<StageResult> {
     command: "ffmpeg -f concat -safe 0 -i segments.txt -i voice.mp3 -i bgm.mp3 -vf subtitles=subs.srt -c:v libx264 -c:a aac final.mp4",
     note: localFiles.length === inputs.length && inputs.length
       ? "素材齐备，可执行合成"
-      : "素材含远程 URL/Mock 占位：先下载到本地素材目录再合成；当前返回合成计划",
+      : "素材含远程 URL：先下载到本地素材目录再合成；当前返回合成计划",
   };
   if (editor) {
     await updateDb((db) => {

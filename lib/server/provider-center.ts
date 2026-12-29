@@ -1,6 +1,6 @@
 /**
  * 供应商配置中心：实例 CRUD（五层）+ 连通性测试 + 模型清单拉取 + 用途路由解析。
- * - 内置 mock 实例恒存在（id="mock"，显式选择才用，永不静默降档）。
+ * - 无内置虚拟实例：未配置供应商时执行明确报错，引导去配置页。
  * - 旧版 providerSecrets（按 adapterId 存 Key）自动映射为同 id 实例，兼容既有配置。
  * - 路由解析：purpose → 主实例 + 备用链；备用切换策略可配，切换必记录（usage 事件）。
  */
@@ -18,22 +18,11 @@ function codedError(code: string, message: string, status: number): Error {
   return Object.assign(new Error(message), { code, status });
 }
 
-export function mockInstance(): ProviderInstance {
-  const now = new Date().toISOString();
-  return {
-    id: "mock", templateId: "mock", adapterId: "mock", name: "Mock 演示生成器",
-    channel: "本地", group: "default", apiKey: "", purposes: [...PURPOSES],
-    script: "builtin:mock", enabled: true, model: "mock-v1",
-    concurrency: 8, ratePerMinute: 0, createdAt: now, updatedAt: now,
-  };
-}
-
-/** 全部实例 = 内置 mock + 配置实例 + 旧 providerSecrets 映射（同 id 以新实例为准） */
+/** 全部实例 = 配置实例 + 旧 providerSecrets 映射（同 id 以新实例为准；历史虚拟实例一律过滤） */
 export function allInstances(db: Db): ProviderInstance[] {
   const map = new Map<string, ProviderInstance>();
-  map.set("mock", mockInstance());
   for (const [adapterId, secret] of Object.entries(db.providerSecrets)) {
-    if (adapterId === "mock") continue;
+    if (adapterId === "mock") continue; // 历史虚拟供应商已移除
     const tpl = templateById(adapterId);
     map.set(adapterId, {
       id: adapterId, templateId: tpl?.id ?? adapterId, adapterId,
@@ -47,7 +36,7 @@ export function allInstances(db: Db): ProviderInstance[] {
       createdAt: "", updatedAt: "",
     });
   }
-  for (const inst of db.providerInstances) map.set(inst.id, inst);
+  for (const inst of db.providerInstances) { if (inst.id !== "mock" && inst.adapterId !== "mock") map.set(inst.id, inst); }
   return [...map.values()];
 }
 
@@ -94,7 +83,6 @@ export async function createInstance(input: InstanceInput): Promise<SanitizedIns
     timeoutMs: input.timeoutMs, maxRetries: input.maxRetries,
     createdAt: now, updatedAt: now,
   };
-  if (inst.id === "mock") throw codedError("conflict", "mock 为内置实例，不可新建同名", 409);
   return updateDb((db) => {
     if (allInstances(db).some((i) => i.id === inst.id)) {
       throw codedError("conflict", `供应商实例 id 已存在：${inst.id}`, 409);
@@ -108,7 +96,6 @@ export async function updateInstance(id: string, input: Partial<InstanceInput>):
   return updateDb((db) => {
     const existing = allInstances(db).find((i) => i.id === id);
     if (!existing) throw codedError("not_found", "供应商实例不存在", 404);
-    if (id === "mock") throw codedError("invalid_state", "内置 Mock 实例不可修改", 409);
     const idx = db.providerInstances.findIndex((i) => i.id === id);
     const base: ProviderInstance = idx >= 0 ? db.providerInstances[idx] : { ...existing };
     const next: ProviderInstance = {
@@ -143,7 +130,6 @@ export async function updateInstance(id: string, input: Partial<InstanceInput>):
 }
 
 export async function deleteInstance(id: string): Promise<boolean> {
-  if (id === "mock") throw codedError("invalid_state", "内置 Mock 实例不可删除", 409);
   return updateDb((db) => {
     const before = db.providerInstances.length;
     db.providerInstances = db.providerInstances.filter((i) => i.id !== id);
@@ -162,7 +148,7 @@ export async function deleteInstance(id: string): Promise<boolean> {
 /* ---------------- 连通性测试 / 模型清单 ---------------- */
 
 export interface TestResult {
-  instanceId: string; ok: boolean; mode: "models" | "generate" | "skip";
+  instanceId: string; ok: boolean; mode: "models" | "generate";
   message: string; latencyMs: number; models?: string[];
 }
 
@@ -185,7 +171,6 @@ export async function fetchRemoteModels(
   inst: ProviderInstance, fetchFn?: FetchLike,
 ): Promise<string[]> {
   const tpl = templateById(inst.templateId);
-  if (inst.adapterId === "mock") return ["mock-v1"];
   const req = modelsUrl(inst);
   if (!req) return tpl?.models.map((m) => m.id) ?? [];
   const doFetch: FetchLike = fetchFn ?? ((i, init) => fetch(i, init));
@@ -211,7 +196,6 @@ export async function fetchRemoteModels(
  * 连通性测试：真实发最小请求验 Key。
  * - models 模式：GET 模型清单（不花生成费）；
  * - generate 模式：发最小生成（文本 1 句/视频 1 秒级参数由适配器决定，可能产生小额费用，界面明说）；
- * - Mock：跳过，直接 ok。
  * 结果写回实例 lastTest。
  */
 export async function testInstance(
@@ -224,9 +208,7 @@ export async function testInstance(
   const started = Date.now();
   let result: TestResult;
   try {
-    if (mode === "skip" || inst.adapterId === "mock") {
-      result = { instanceId: id, ok: true, mode: "skip", message: "Mock 实例无需测试", latencyMs: 0 };
-    } else if (!inst.apiKey) {
+    if (!inst.apiKey) {
       result = { instanceId: id, ok: false, mode, message: "未配置 API Key", latencyMs: 0 };
     } else if (mode === "models" || opts.skipGenerate) {
       const models = await fetchRemoteModels(inst, opts.fetchFn);
@@ -309,14 +291,14 @@ export interface ResolvedRoute {
   chain: ProviderInstance[];
 }
 
-/** 解析用途路由；未配置/实例缺失/禁用/无 Key 明确报错，绝不静默 Mock */
+/** 解析用途路由；未配置/实例缺失/禁用/无 Key 明确报错，引导去供应商配置页 */
 export function resolveRoute(db: Db, purpose: Purpose): ResolvedRoute {
   const route = db.routing[purpose];
   const instances = allInstances(db);
   const byId = new Map(instances.map((i) => [i.id, i]));
   if (!route?.primaryInstanceId) {
     throw codedError("route_not_configured",
-      `用途「${purpose}」未配置主供应商：请到供应商配置页选择，或显式选 Mock`, 400);
+      `用途「${purpose}」未配置主供应商：请到供应商配置页新建实例、填写 Key，并在用途路由中选中`, 400);
   }
   const ids = [route.primaryInstanceId, ...route.fallbackInstanceIds];
   const chain: ProviderInstance[] = [];
@@ -334,7 +316,7 @@ export function assertInstanceReady(inst: ProviderInstance): void {
   if (!inst.enabled) {
     throw codedError("provider_disabled", `供应商实例 ${inst.name} 已禁用，请先启用`, 400);
   }
-  if (inst.adapterId !== "mock" && !inst.apiKey) {
+  if (!inst.apiKey) {
     throw codedError("missing_key", `供应商实例 ${inst.name} 未配置 API Key，请在配置页填写`, 400);
   }
 }

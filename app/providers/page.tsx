@@ -67,7 +67,7 @@ export default function ProvidersPage() {
   const tpl = templates.find((t) => t.id === form.templateId);
   const modelCountOf = (inst: ProviderInstance) =>
     templates.find((t) => t.id === inst.templateId)?.models.length ?? 0;
-  const readyCount = instances.filter((i) => i.enabled && (i.id === "mock" || i.hasKey)).length;
+  const readyCount = instances.filter((i) => i.enabled && i.hasKey).length;
 
   const sectionHead = (no: string, title: string, sub: string) => (
     <div className="prov-section-head">
@@ -176,7 +176,7 @@ export default function ProvidersPage() {
         {sectionHead("02", "已配置实例", "状态灯：绿=可用 · 黄=缺 Key · 灰=已禁用")}
         <div className="prov-grid">
           {instances.map((inst) => {
-            const ready = inst.enabled && (inst.id === "mock" || inst.hasKey);
+            const ready = inst.enabled && inst.hasKey;
             const lamp = !inst.enabled ? "off" : ready ? "ok" : "warn";
             return (
               <article key={inst.id} className={`prov-card${inst.enabled ? "" : " disabled"}`}>
@@ -195,16 +195,15 @@ export default function ProvidersPage() {
                 </div>
                 <dl className="prov-meta">
                   <div><dt>默认模型</dt><dd>{inst.model || "—"}</dd></div>
-                  <div><dt>Key</dt><dd className={inst.hasKey || inst.id === "mock" ? "ok" : "warn"}>
-                    {inst.id === "mock" ? "Mock 无需 Key" : inst.hasKey ? "已配置（服务端）" : "未配置"}</dd></div>
+                  <div><dt>Key</dt><dd className={inst.hasKey ? "ok" : "warn"}>
+                    {inst.hasKey ? "已配置（服务端）" : "未配置"}</dd></div>
                   <div><dt>调用脚本</dt><dd>{inst.script}</dd></div>
                   {inst.lastTest && (
                     <div><dt>上次测试</dt><dd>{inst.lastTest.ok ? "✓" : "✗"} {inst.lastTest.message}</dd></div>
                   )}
                 </dl>
                 {testResults[inst.id] && <div className="prov-test-result">{testResults[inst.id]}</div>}
-                {inst.id !== "mock" && (
-                  <>
+                <>
                     <div className="prov-key-row">
                       <input placeholder="更新 Key（留空保留现有）" type="password"
                         value={keyDrafts[inst.id] ?? ""} onChange={(e) => setKeyDrafts({ ...keyDrafts, [inst.id]: e.target.value })} />
@@ -237,8 +236,7 @@ export default function ProvidersPage() {
                         return `实例 ${inst.name} 已删除（含服务端 Key，路由引用已清理）`;
                       })}>删除</button>
                     </div>
-                  </>
-                )}
+                </>
               </article>
             );
           })}
@@ -273,7 +271,7 @@ export default function ProvidersPage() {
                     return `${PURPOSE_LABEL[purpose]} 主供应商已更新`;
                   })}>
                     <option value="">（未配置，执行报错）</option>
-                    {candidates.map((i) => <option key={i.id} value={i.id}>{i.name}{i.id !== "mock" && !i.hasKey ? "（无 Key）" : ""}</option>)}
+                    {candidates.map((i) => <option key={i.id} value={i.id}>{i.name}{!i.hasKey ? "（无 Key）" : ""}</option>)}
                   </select>
                 </label>
                 <label className="prov-field">

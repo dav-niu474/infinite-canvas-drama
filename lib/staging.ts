@@ -179,34 +179,3 @@ export function normalizeStagingData(
   data.blockingSentence = generateBlockingSentence(placements, extras, data.sceneName);
   return data;
 }
-
-/**
- * Mock 认图（无多模态 Key 时）：按场景名/锚点确定性生成示例识别，
- * 明说 readFrom=prompt 草稿，不冒充真看图。真实识图走服务端 vision 适配器。
- */
-export function mockRecognizeScene(input: {
-  sceneName: string; anchors?: string[];
-}): { recognized: RecognizedItem[]; readFrom: "prompt"; note: string } {
-  const base = (input.anchors?.length ? input.anchors : []).slice(0, 8);
-  const fillers = ["出入口", "固定光源", "地面纹理区", "背景轮廓", "可坐的台阶", "遮挡物"];
-  const names = [...base];
-  for (const f of fillers) {
-    if (names.length >= 6) break;
-    if (!names.includes(f)) names.push(f);
-  }
-  const spots = [
-    { x: 0.5, y: 0.18 }, { x: 0.16, y: 0.42 }, { x: 0.84, y: 0.4 },
-    { x: 0.3, y: 0.78 }, { x: 0.72, y: 0.8 }, { x: 0.5, y: 0.52 },
-    { x: 0.14, y: 0.14 }, { x: 0.88, y: 0.14 },
-  ];
-  return {
-    recognized: names.slice(0, 8).map((name, i) => ({
-      name,
-      sittable: /桌|椅|凳|床|船|台|阶|箱/.test(name),
-      plan: spots[i % spots.length],
-      box: { x: Math.max(0, spots[i % spots.length].x - 0.09), y: Math.max(0, spots[i % spots.length].y - 0.09), w: 0.18, h: 0.18 },
-    })),
-    readFrom: "prompt",
-    note: `Mock 认图：未接多模态模型，按《${input.sceneName}》锚点推算草稿，图里看不到的不写；接真实模型后以场景图实认为准`,
-  };
-}

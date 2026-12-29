@@ -13,6 +13,7 @@ import { POST as nestedRegenPOST } from "@/app/api/projects/[id]/nodes/[nodeId]/
 import { GET as ledgerGET } from "@/app/api/projects/[id]/ledger/route";
 import { __resetStoreForTests } from "@/lib/server/store";
 import { setupAdminCookie } from "./auth-helper";
+import { installFakeProvider } from "./fake-provider";
 
 let dataDir: string;
 let cookie = "";
@@ -36,6 +37,7 @@ beforeAll(async () => {
   process.env.ICD_DATA_DIR = dataDir;
   await __resetStoreForTests();
   cookie = await setupAdminCookie();
+  await installFakeProvider();
 });
 afterAll(async () => {
   await __resetStoreForTests();
@@ -134,7 +136,7 @@ describe("局部重生成", () => {
 
     const result = await data(await regenPOST(req("POST", `/api/nodes/${heroine.id}/regenerate`,
       { scope: "image", instruction: "深色服装", confirmQuote: true }), ctx({ id: heroine.id })), 201);
-    expect(result.candidate.newValue).toContain("mock://image/");
+    expect(result.candidate.newValue).toContain("https://example.com/test-fake/image.png");
     expect(result.candidate.cost).toBe(quoted.quote.total);
     await data(await confirmPOST(req("POST", `/api/projects/${PID}/confirm-gates`, { gateId: "anchor", approved: true }), ctx({ id: PID })));
     const accepted = await data(await acceptPOST(req("POST", `/api/nodes/${heroine.id}/regenerate/accept`,

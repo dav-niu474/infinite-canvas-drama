@@ -60,7 +60,7 @@ export function StagingEditor({ staging, onSave, onRecognize, busy }: {
           开场站位 · 俯视平面（上北下南）
         </span>
         <span className="tag plain">
-          {draft.readFrom === "image" ? "认图：场景图实认" : "认图：推算草稿"}
+          {draft.readFrom === "image" ? "认图：场景图实认" : "认图：尚未实认（配置多模态模型并生成场景图后重新认图）"}
         </span>
         <span className="spacer" />
         {onRecognize && (

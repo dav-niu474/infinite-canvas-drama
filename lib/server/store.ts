@@ -153,7 +153,7 @@ export function normalizeProject(raw: any): Project {
   const providers: ProviderConfig[] = (Array.isArray(raw.providers) && raw.providers.length
     ? raw.providers
     : defaultProviders()
-  ).map((p: any) => ({
+  ).filter((p: any) => String(p.id) !== "mock").map((p: any) => ({
     id: String(p.id), name: String(p.name ?? p.id), channel: String(p.channel ?? ""),
     group: String(p.group ?? ""), apiKey: "",
     purposes: Array.isArray(p.purposes) ? p.purposes : [],
@@ -179,7 +179,7 @@ export function normalizeProject(raw: any): Project {
     revision: Number(raw.revision ?? 1),
   };
   ensureEpisodes(project);
-  // 来源标注：骨架/Mock 初稿补默认标注（stated 附原文片段，推断/默认如实标）
+  // 来源标注：骨架模板初稿补默认标注（stated 附原文片段，推断/默认如实标）
   return withDefaultSourceTags(project);
 }
 
@@ -233,10 +233,10 @@ export function listProviderConfigs(db: Db): SanitizedProvider[] {
   const catalog = new Map<string, ProviderConfig>();
   for (const p of defaultProviders()) catalog.set(p.id, p);
   for (const project of db.projects) {
-    for (const cfg of project.providers ?? []) if (!catalog.has(cfg.id)) catalog.set(cfg.id, { ...cfg, apiKey: "" });
+    for (const cfg of project.providers ?? []) if (cfg.id !== "mock" && !catalog.has(cfg.id)) catalog.set(cfg.id, { ...cfg, apiKey: "" });
   }
   for (const id of Object.keys(db.providerSecrets)) {
-    if (!catalog.has(id)) {
+    if (id !== "mock" && !catalog.has(id)) {
       const s = db.providerSecrets[id];
       catalog.set(id, {
         id, name: s.name ?? id, channel: s.channel ?? "", group: s.group ?? "", apiKey: "",
@@ -267,6 +267,27 @@ function seedDb(): Db {
 function repairOnLoad(db: Db): boolean {
   let changed = false;
   const now = new Date().toISOString();
+  // 历史虚拟供应商已移除：清实例/密钥/路由引用，排队中的虚拟任务明确失败
+  if (db.providerInstances.some((i) => i.id === "mock" || i.adapterId === "mock")) {
+    db.providerInstances = db.providerInstances.filter((i) => i.id !== "mock" && i.adapterId !== "mock");
+    changed = true;
+  }
+  if ("mock" in db.providerSecrets) { delete db.providerSecrets.mock; changed = true; }
+  for (const route of Object.values(db.routing)) {
+    if (route.primaryInstanceId === "mock") { route.primaryInstanceId = null; changed = true; }
+    if (route.fallbackInstanceIds.includes("mock")) {
+      route.fallbackInstanceIds = route.fallbackInstanceIds.filter((x) => x !== "mock");
+      changed = true;
+    }
+  }
+  for (const t of db.tasks) {
+    if ((t.status === "queued" || t.status === "running") && t.providerId === "mock") {
+      t.status = "failed";
+      t.error = { code: "route_not_configured", message: "虚拟生成器已移除：请到供应商配置页填写 Key 并在用途路由中选中后重试", retryable: false };
+      t.updatedAt = now;
+      changed = true;
+    }
+  }
   for (const t of db.tasks) {
     if (t.status === "running") {
       t.status = "failed";
@@ -277,6 +298,10 @@ function repairOnLoad(db: Db): boolean {
   }
   const firstAdmin = db.users.find((u) => u.role === "admin") ?? db.users[0];
   for (const p of db.projects) {
+    if (p.providers?.some((cfg) => cfg.id === "mock")) {
+      p.providers = p.providers.filter((cfg) => cfg.id !== "mock");
+      changed = true;
+    }
     if (!p.ownerId && firstAdmin) { p.ownerId = firstAdmin.id; changed = true; }
     if (ensureEpisodes(p)) changed = true;
     for (const cfg of p.providers ?? []) {

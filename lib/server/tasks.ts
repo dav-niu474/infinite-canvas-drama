@@ -20,7 +20,7 @@ import {
 /**
  * 任务系统：持久化任务 + 幂等创建 + 异步执行适配器。
  * - 成功写 take（不可变快照）+ ledger 账 + 节点 completed，三者同一次落盘。
- * - 失败按 ProviderError 分类记录（code/message/retryable），不静默降档 Mock。
+ * - 失败按 ProviderError 分类记录（code/message/retryable），不虚拟生成。
  * - 断线恢复：任务状态全在 db.json，GET 查询即可；服务重启时 running 由 store 标 interrupted。
  */
 
@@ -112,7 +112,7 @@ export function buildNodePrompt(
 
 /**
  * 执行前校验供应商：未知适配器 / 真实供应商无 Key / 已禁用 → 明确错误（400），
- * 不建任务、不扣费、不静默降档 Mock。mock 无需 Key。
+ * 不建任务、不扣费、不虚拟生成。
  */
 export async function assertProviderReady(providerId: string): Promise<void> {
   const db = await readDb();
@@ -123,7 +123,6 @@ export async function assertProviderReady(providerId: string): Promise<void> {
   } catch (e) {
     throw codedError("invalid_request", e instanceof Error ? e.message : `未知供应商 ${providerId}`, 400);
   }
-  if (providerId === "mock") return;
   const secret = await getProviderSecret(providerId);
   if (!secret?.apiKey) {
     const e = missingKeyError(providerId);
@@ -509,8 +508,11 @@ export async function createGenerationTask(
   const node = project.nodes.find((n) => n.id === input.nodeId);
   if (!node) throw codedError("not_found", "节点不存在", 404);
   const kind = input.kind ?? kindForNode(node);
-  // 未指定 providerId → 走用途路由（默认主实例 mock，配了真实供应商即真实执行）
-  const providerId = input.providerId || (await readDb()).routing[kind].primaryInstanceId || "mock";
+  // 未指定 providerId → 走用途路由；未配置明确报错，引导去供应商配置页
+  const providerId = input.providerId || (await readDb()).routing[kind].primaryInstanceId;
+  if (!providerId) {
+    throw codedError("route_not_configured", `用途「${kind}」未配置主供应商：请到供应商配置页新建实例、填写 Key，并在用途路由中选中`, 400);
+  }
   await assertProviderReady(providerId);
   const { task, created } = await createTask({
     projectId, nodeId: node.id, kind, providerId,
@@ -557,7 +559,7 @@ export async function approveQuote(
     const { task } = await createTask({
       projectId, nodeId: line.nodeId, quoteId: quote.id, batchId,
       kind: line.kind,
-      providerId: providerId ?? (await readDb()).routing[line.kind].primaryInstanceId ?? "mock",
+      providerId: providerId ?? (await readDb()).routing[line.kind].primaryInstanceId!,
       costEstimate: line.subtotal,
       idempotencyKey: `${quote.idempotencyKey}:${line.nodeId}`,
       routePurpose: providerId ? undefined : line.kind,

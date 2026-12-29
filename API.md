@@ -103,7 +103,7 @@
 |---|---|---|
 | GET | `/api/projects/{id}/quote` | 报价单列表 |
 | POST | `/api/projects/{id}/quote` | 出报价单并存入项目 `{onlyStale?}`；只算待生成节点（segment 按秒、voice 按字），`onlyStale=true` 只算 stale 受影响批；同幂等键的 pending 报价直接复用不堆重复单。`201`。批准前不花钱 |
-| POST | `/api/projects/{id}/quote/{quoteId}/approve` | 批准报价并执行 `{providerId?, wait?}`，providerId 默认 `mock`。每行建一个任务（`batchId="batch-{quoteId}"`）；返回 `{quote, tasks, alreadyExecuted}`。重复批准幂等不重复扣费；真实 provider 无 Key 在建任务前返回 `400 missing_key`，报价保持 pending |
+| POST | `/api/projects/{id}/quote/{quoteId}/approve` | 批准报价并执行 `{providerId?, wait?}`，providerId 缺省按用途路由，未配置明确报错。每行建一个任务（`batchId="batch-{quoteId}"`）；返回 `{quote, tasks, alreadyExecuted}`。重复批准幂等不重复扣费；真实 provider 无 Key 在建任务前返回 `400 missing_key`，报价保持 pending |
 | POST | `/api/projects/{id}/generate` | 单节点生成 `{nodeId, providerId?, kind?, prompt?, model?, params?, idempotencyKey?, wait?}`；kind 不传按节点类型推导（segment/video→video，voice→voice，image/character/scene/prop→image，其余→text）；prompt 不传由服务端按节点数据编译（分镜走双协议编译器）。同 idempotencyKey 重复调用返回已有任务（`200`，新建 `201`）不重复扣费 |
 
 `Quote.status`：`pending` → `approved` → `executed`（全部任务成功时）/ `rejected`。
@@ -112,7 +112,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/nodes/{id}/regenerate` | 生成局部新版本**候选（不落库）** `{scope, instruction?, mode?, providerId?, model?, projectId?, confirmQuote?}`。`mode=direct` 同条件再出一版；`mode=instructed` 带一句话意见重写（缺 instruction 返回 `400 missing_instruction`，不传 mode 时有意见自动 instructed）。返回 `{requiresQuote, quote, candidate, scope, oldValue, projectId, nodeId}`，candidate 含 `oldValue/newValue/cost/baseRevision` 供左右对比。文本走 LLM 适配器（providerId 默认 `mock`，Mock 文案与旧版有差异且呼应意见；真实 provider 无 Key `400 missing_key`）。**图片（scope=image）先报价**：未传 `confirmQuote:true` 只返回 `{requiresQuote:true, quote, candidate:null}` 不调用生图；确认后再调一次才出候选。嵌套别名 `POST /api/projects/{id}/nodes/{nodeId}/regenerate` 等价 |
+| POST | `/api/nodes/{id}/regenerate` | 生成局部新版本**候选（不落库）** `{scope, instruction?, mode?, providerId?, model?, projectId?, confirmQuote?}`。`mode=direct` 同条件再出一版；`mode=instructed` 带一句话意见重写（缺 instruction 返回 `400 missing_instruction`，不传 mode 时有意见自动 instructed）。返回 `{requiresQuote, quote, candidate, scope, oldValue, projectId, nodeId}`，candidate 含 `oldValue/newValue/cost/baseRevision` 供左右对比。文本走真实 LLM 适配器（providerId 缺省按 text 用途路由；未配置/无 Key 明确报错 `route_not_configured`/`missing_key`，引导去供应商配置页）。**图片（scope=image）先报价**：未传 `confirmQuote:true` 只返回 `{requiresQuote:true, quote, candidate:null}` 不调用生图；确认后再调一次才出候选。嵌套别名 `POST /api/projects/{id}/nodes/{nodeId}/regenerate` 等价 |
 | POST | `/api/nodes/{id}/regenerate/accept` | 接受候选 `{candidate}`：替换该局部字段、写版本历史、下游全部标 `stale`、对应确认门及之后回退待确认、费用入账（ledger charge）。返回 `{node, version, staleNodeIds, rolledBackGates, ledgerEntry, projectId}`。同一候选重复接受 `409 already_accepted` 不重复扣费；节点 revision 已变 `409 revision_conflict` 需重新生成候选。嵌套别名同上 |
 | GET | `/api/nodes/{id}/versions?projectId=` | 版本历史 `{projectId, nodeId, revision, versions[]}`，每条含 scope/before/after/instruction/mode/providerId/model/cost/source |
 | POST | `/api/nodes/{id}/versions/rollback` | 回退 `{versionId, projectId?}`：恢复到该版本 `before` 的值，追加一条 `source:"rollback"` 版本，下游标 stale、确认门回退，不收费 |
@@ -174,7 +174,7 @@ POST /api/projects/demo-dukou/quote   { "onlyStale": false }
   "createdAt": "2026-12-28T08:01:00.000Z", "status": "pending", "budget": 60,
   "lines": [
     { "nodeId": "segment-9", "title": "分镜段 1（12s）", "kind": "video",
-      "model": "seedance/mock", "spec": "12s · 9:16",
+      "model": "video（按用途路由）", "spec": "12s · 9:16",
       "unitPrice": 0.25, "quantity": 12, "subtotal": 3 }
   ],
   "total": 3 } }
@@ -184,24 +184,24 @@ POST /api/projects/demo-dukou/quote   { "onlyStale": false }
 
 ```json
 POST /api/projects/demo-dukou/quote/quote-abc123/approve
-{ "providerId": "mock", "wait": false }
+{ "wait": false }
 { "data": {
   "quote": { "id": "quote-abc123", "status": "approved", "...": "..." },
   "tasks": [ { "id": "task-xyz", "projectId": "demo-dukou", "nodeId": "segment-9",
                "quoteId": "quote-abc123", "batchId": "batch-quote-abc123",
-               "kind": "video", "providerId": "mock", "status": "queued",
+               "kind": "video", "providerId": "<实例id>", "status": "queued",
                "attempts": 0, "idempotencyKey": "1a2b3c4d:segment-9",
                "costEstimate": 3, "createdAt": "...", "updatedAt": "..." } ],
   "alreadyExecuted": false } }
 ```
 
-真实供应商无 Key（明确报错，不静默降档 Mock）：
+真实供应商无 Key（明确报错，不虚拟生成）：
 
 ```json
 POST /api/projects/demo-dukou/quote/quote-abc123/approve  { "providerId": "seedance" }
 HTTP 400
 { "error": { "code": "missing_key",
-             "message": "seedance 未配置 API Key：请在供应商面板填写 BYOK Key，或显式选择 Mock 生成器" } }
+             "message": "seedance 未配置 API Key：请到供应商配置页填写 Key 并在用途路由中选中" } }
 ```
 
 任务成功后（`GET /api/tasks/{id}`）：`status:"succeeded"`，
@@ -243,16 +243,14 @@ queued ──领取执行──▶ running ──适配器成功──▶ succee
 
 ## 供应商配置说明
 
-- **Mock 开关**：没有环境变量开关。生成默认 `providerId:"mock"`（显式选择才走 Mock，
-  无需 Key、不联网、输出为 `mock://...` 占位，按报价估算入账）。
-  真实供应商必须显式传 `providerId` 且已配置 Key；无 Key / 已禁用 / 未知适配器
-  在建任务前明确报错（`missing_key` / `provider_disabled` / `invalid_request`），
-  **绝不静默降档到 Mock**。
+- **无虚拟生成**：不传 `providerId` 时按用途路由执行，路由未配置明确报错
+  `route_not_configured`；显式传 `providerId`（实例或适配器 id）须已配置 Key。
+  无 Key / 已禁用 / 未知适配器在建任务前明确报错
+  （`missing_key` / `provider_disabled` / `invalid_request`）并引导去供应商配置页。
 - **可用适配器 id**（`GET /api/providers` 以服务端注册表为准）：
 
   | id | 用途 | 默认模型 |
   |---|---|---|
-  | `mock` | text/image/video/voice | `mock-v1` |
   | `openai-text` | text | `gpt-4o-mini` |
   | `anthropic` | text | `claude-sonnet-4-5` |
   | `gemini-text` | text | `gemini-2.5-flash` |
@@ -271,7 +269,7 @@ queued ──领取执行──▶ running ──适配器成功──▶ succee
   `clearKey:true` 才清除。`baseUrl` 可填渠道网关地址（不填用官方默认）；
   `model` 覆盖适配器默认模型（生成时传的 `model` 优先级更高）。
 - **未实测说明**：真实供应商适配器有请求构造 / 响应解析 / 错误分类的单元测试
-  （mock fetch），但**尚未用真实 Key 实测**各家线上接口；报价单价为示意价
+  （假 fetch），但**尚未用真实 Key 实测**各家线上接口；报价单价为示意价
   （视频 ¥0.25/秒、配音 ¥0.003/字），适配器无可靠价目时按报价估算入账，
   与渠道实际账单可能有出入。接真实 Key 前请先小额试跑并核对回执。
 
@@ -295,7 +293,7 @@ queued ──领取执行──▶ running ──适配器成功──▶ succee
 | 400 | `invalid_gate` | 未知确认门 gateId |
 | 400 | `invalid_package` | 导入项目包格式不正确 |
 | 400 | `invalid_request` | 未知供应商适配器等请求不合法 |
-| 400 | `missing_key` | 真实供应商未配置 API Key（不建任务、不扣费、不降档 Mock） |
+| 400 | `missing_key` | 真实供应商未配置 API Key（不建任务、不扣费、不虚拟生成） |
 | 400 | `provider_disabled` | 供应商已禁用 |
 | 404 | `not_found` | 项目/集/节点/连线/take/任务/供应商不存在（message 点名哪类） |
 | 409 | `conflict` | 集号已存在 / 节点 id 已存在 / 项目 id 已存在（导入与建项目时自动换新 id，不返回此错） |
@@ -332,19 +330,19 @@ queued ──领取执行──▶ running ──适配器成功──▶ succee
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/provider-templates` | 预置模板 18 个（聚合/Anthropic/Gemini/Seedance/MiniMax/Kling/Vidu/Wan/PixVerse/Runway/ElevenLabs 等）：默认 baseUrl、模型清单、示意单价、拿 Key 入口 |
-| GET/POST | `/api/provider-instances` | 实例列表（脱敏 hasKey，含内置 mock）/ 从模板建实例 `{templateId,name?,channel?,group?,apiKey?,baseUrl?,model?,purposes?,enabled?,concurrency?,ratePerMinute?,unitPriceOverride?}` |
+| GET | `/api/provider-templates` | 预置模板 17 个（聚合/Anthropic/Gemini/Seedance/MiniMax/Kling/Vidu/Wan/PixVerse/Runway/ElevenLabs 等）：默认 baseUrl、模型清单、示意单价、拿 Key 入口 |
+| GET/POST | `/api/provider-instances` | 实例列表（脱敏 hasKey）/ 从模板建实例 `{templateId,name?,channel?,group?,apiKey?,baseUrl?,model?,purposes?,enabled?,concurrency?,ratePerMinute?,unitPriceOverride?}` |
 | GET/PUT/DELETE | `/api/provider-instances/{id}` | 详情/更新（apiKey 空=保留，clearKey=true 清除）/删除（路由引用同步清理） |
-| POST | `/api/provider-instances/{id}/test` | 连通性测试：真实最小请求验 Key（models 模式拉清单不花钱；generate 模式最小生成可能小额费用，`skipGenerate:true` 只验清单；Mock 跳过）。结果写回 lastTest |
+| POST | `/api/provider-instances/{id}/test` | 连通性测试：真实最小请求验 Key（models 模式拉清单不花钱；generate 模式最小生成可能小额费用，`skipGenerate:true` 只验清单；无 Key 明确失败）。结果写回 lastTest |
 | GET | `/api/provider-instances/{id}/models` | 真实拉取模型清单 + 模板预置清单 |
 | GET/PUT | `/api/routing` | 用途路由 text/image/video/voice：主实例+模型+备用链+切换策略（never/on_retryable/on_any_except_moderation_auth；审核/鉴权/缺 Key 永不切，切换记用量与账本） |
 | GET | `/api/usage?projectId=&instanceId=` | 用量聚合：按实例/模型/项目/用途的调用数、预估 vs 实际成本、token/字数 + 最近 50 条事件 |
 | GET/PUT | `/api/prompt-templates` | 阶段提示词模板（shuohao 逻辑内置）查看/编辑，`template:null` 恢复默认 |
 | GET/PUT | `/api/engine/queue` | 引擎配置（全局并发/默认超时/重试）与队列状态（运行/等待/按实例） |
-| POST | `/api/projects/{id}/execute` | 阶段执行 `{stage}` 或全流程 `{pipeline:true,stages?}`。stage：outline/character/art/script/staging/storyboard（文本路由真实 LLM，Mock 时 planned 保留初稿）/anchor（锚点+三视图+空景+白底）/video/voice（建任务走队列）/editor（ffmpeg 合成计划）/qc（质量门） |
+| POST | `/api/projects/{id}/execute` | 阶段执行 `{stage}` 或全流程 `{pipeline:true,stages?}`。stage：outline/character/art/script/staging/storyboard（文本路由真实 LLM，未配置明确报错）/anchor（锚点+三视图+空景+白底）/video/voice（建任务走队列）/editor（ffmpeg 合成计划）/qc（质量门） |
 
-生成类端点（`generate`/`approve`）不传 `providerId` 时按用途路由执行（默认主实例 mock，
-配真实供应商即真实调用）；传 `providerId` 可为实例 id 或旧适配器 id。任务新增字段：
+生成类端点（`generate`/`approve`）不传 `providerId` 时按用途路由执行（默认未配置，
+须先在供应商配置页建实例填 Key 并选路由）；传 `providerId` 可为实例 id 或旧适配器 id。任务新增字段：
 `stage/routePurpose/instanceId/fallbackAttempts/usage`，结果含 `instanceId/costSource`
 （provider=适配器回执价，estimated=按单价预估对账）。
 
@@ -354,8 +352,8 @@ queued ──领取执行──▶ running ──适配器成功──▶ succee
 |---|---|---|
 | GET | `/api/projects/{id}/staging` | 读站位：认图物件（4–20，含俯视 plan 坐标/可坐/框）、placements（在不在场/物件/侧别/坐标/坐站/朝向/进场方向）、extras 群演、程序生成走位句、readFrom（image 实认/prompt 草稿） |
 | PUT | `/api/projects/{id}/staging` | 保存拖拽站位 `{placements, extras?}`：服务端重算走位句（方位按场景东南西北），下游分镜标过期，返回 `{nodeId, staging, staleNodeIds}` |
-| POST | `/api/projects/{id}/staging/recognize` | 认图 `{imageUrl?, providerId?, model?}`：providerId=mock 返回示例识别（草稿明说）；真实多模态（text 用途路由或指定实例）须传 imageUrl，模型只认图里真有的物件，件数/重名校验不过拒绝落库 |
+| POST | `/api/projects/{id}/staging/recognize` | 认图 `{imageUrl, providerId?, model?}`：真实多模态（text 用途路由或指定实例）须传 imageUrl，未配置明确报错不推算草稿，模型只认图里真有的物件，件数/重名校验不过拒绝落库 |
 
 来源标注挂在节点 `data.sourceTags[]`：`{field,label,kind:stated|inferred|default,evidence,value?}`。
 stated 必须附原文逐字证据（质量门 C06 对账），inferred/default 如实标注；企划案与检查器
-以徽标呈现、可筛选只看推断项、点击看证据。骨架/Mock 初稿由服务端规范化时补默认标注。
+以徽标呈现、可筛选只看推断项、点击看证据。骨架模板初稿由服务端规范化时补默认标注。

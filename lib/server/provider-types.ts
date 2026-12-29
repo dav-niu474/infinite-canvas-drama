@@ -38,7 +38,7 @@ export type FallbackPolicy = "never" | "on_retryable" | "on_any_except_moderatio
 
 export interface PurposeRoute {
   purpose: Purpose;
-  /** 主供应商实例 id；null=未配置（执行时明确报错，不静默 Mock） */
+  /** 主供应商实例 id；null=未配置（执行时明确报错，引导去供应商配置页） */
   primaryInstanceId: string | null;
   model?: string;
   fallbackInstanceIds: string[];
@@ -87,7 +87,7 @@ export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
 
 export function defaultRouting(): RoutingConfig {
   const mk = (purpose: Purpose): PurposeRoute => ({
-    purpose, primaryInstanceId: "mock", fallbackInstanceIds: [], fallbackPolicy: "never",
+    purpose, primaryInstanceId: null, fallbackInstanceIds: [], fallbackPolicy: "never",
   });
   return { text: mk("text"), image: mk("image"), video: mk("video"), voice: mk("voice") };
 }

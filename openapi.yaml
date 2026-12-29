@@ -464,7 +464,7 @@ paths:
             schema:
               type: object
               properties:
-                providerId: { type: string, default: mock }
+                providerId: { type: string, description: 缺省按用途路由，未配置明确报错 }
                 wait: { type: boolean, default: false, description: true 等全部任务跑完再返回 }
       responses:
         '200':
@@ -741,7 +741,7 @@ paths:
         in: path
         required: true
         schema: { type: string }
-        description: 供应商 id（如 mock/seedance/minimax-h3）
+        description: 供应商实例/适配器 id（如 seedance/minimax-h3）
     get:
       tags: [providers]
       summary: 单个供应商（脱敏）
@@ -794,7 +794,7 @@ paths:
   /api/provider-instances:
     get:
       tags: [engine]
-      summary: 供应商实例列表（脱敏 hasKey，含内置 mock）
+      summary: 供应商实例列表（脱敏 hasKey）
       operationId: listProviderInstances
       responses: { '200': { description: 实例数组, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
     post:
@@ -916,7 +916,7 @@ paths:
   /api/projects/{id}/staging/recognize:
     post:
       tags: [staging]
-      summary: 认图（mock 示例识别/真实多模态须传 imageUrl）
+      summary: 认图（真实多模态须传 imageUrl，未配置明确报错）
       operationId: recognizeStaging
       parameters: [{ $ref: '#/components/parameters/ProjectId' }]
       requestBody:
@@ -1057,7 +1057,7 @@ components:
           required: [code, message]
           properties:
             code: { type: string, example: missing_key }
-            message: { type: string, example: 'seedance 未配置 API Key：请在供应商面板填写 BYOK Key，或显式选择 Mock 生成器' }
+            message: { type: string, example: 'seedance 未配置 API Key：请到供应商配置页填写 Key 并在用途路由中选中' }
     Health:
       type: object
       required: [status, time, projects, tasks]
@@ -1098,7 +1098,7 @@ components:
         prompt: { type: string }
         params: { type: object, additionalProperties: true }
         inputFingerprint: { type: string }
-        output: { type: string, description: 资产 URL/storageKey 或 Mock 占位描述，不存 base64 }
+        output: { type: string, description: 资产 URL/storageKey 或生成结果描述，不存 base64 }
         cost: { type: number, description: 元 }
     GateResult:
       type: object
@@ -1420,7 +1420,7 @@ components:
       required: [nodeId]
       properties:
         nodeId: { type: string }
-        providerId: { type: string, default: mock }
+        providerId: { type: string, description: 缺省按用途路由，未配置明确报错 }
         kind: { $ref: '#/components/schemas/TaskKind', description: 不传按节点类型推导 }
         prompt: { type: string, description: 不传由服务端按节点数据编译 }
         model: { type: string }
@@ -1452,7 +1452,7 @@ components:
           example: outline.shuangdian
         instruction: { type: string, description: 修改意见（mode=instructed 必填） }
         mode: { type: string, enum: [direct, instructed] }
-        providerId: { type: string, default: mock, description: 文本 LLM 或生图适配器 id }
+        providerId: { type: string, description: 缺省按用途路由；或指定实例/适配器 id }
         model: { type: string }
         projectId: { type: string, description: 节点 id 跨项目重名时必填 }
         confirmQuote: { type: boolean, default: false, description: 图片 scope 确认报价后才生成 }

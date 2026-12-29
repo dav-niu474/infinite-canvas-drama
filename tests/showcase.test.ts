@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { demoProject } from "@/lib/demo";
 import { runGates } from "@/lib/gates";
 import { buildQuote, executeQuote } from "@/lib/project";
+import { testQuoteExecutor } from "./fake-provider";
 import {
   CHANGAN_EPISODES, DUKOU_EPISODES, GUIDE_STEPS, NODE_W, STAGES,
   buildSkeletonProject, changanDemoProject, coverForGenre, extractLeads,
@@ -201,7 +202,7 @@ describe("新建项目骨架（五件套初稿 + 视频节点）", () => {
   it("报价仍按分镜段+配音计，生成后视频节点同步完成", async () => {
     const q = buildQuote(p);
     expect(q.lines).toHaveLength(4);
-    const done = await executeQuote(p, q);
+    const done = await executeQuote(p, q, testQuoteExecutor);
     expect(done.nodes.filter((n) => n.type === "video").every((n) => n.status === "completed")).toBe(true);
     expect(done.nodes.filter((n) => n.type === "video").every((n) => n.takes.length === 1)).toBe(true);
     expect(spentOf(done)).toBeCloseTo(q.total);

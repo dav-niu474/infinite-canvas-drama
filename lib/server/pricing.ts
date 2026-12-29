@@ -22,14 +22,6 @@ export interface CostInput {
 
 /** 预估成本 CNY：text 按千token、voice 按千字、video 按秒、image 按张 */
 export function estimateCost(inst: ProviderInstance, model: string, input: CostInput): number {
-  if (inst.adapterId === "mock") {
-    // Mock 只记账演示：沿用报价口径（视频元/秒、配音元/字）
-    const v = input.purpose === "video" ? input.quantity * PRICES.videoPerSecond
-      : input.purpose === "voice" ? input.quantity * PRICES.voicePerChar
-      : input.purpose === "image" ? input.quantity * PRICES.imagePerImage
-      : (input.quantity / 1000) * PRICES.textPer1kTokens;
-    return +v.toFixed(4);
-  }
   const unit = unitPriceFor(inst, model);
   const v = input.purpose === "text" ? (input.quantity / 1000) * unit
     : input.purpose === "voice" ? (input.quantity / 1000) * unit

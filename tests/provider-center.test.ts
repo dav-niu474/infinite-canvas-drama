@@ -17,6 +17,7 @@ import { ExecutionQueue } from "@/lib/server/queue";
 import { __resetStoreForTests, readDb, updateDb } from "@/lib/server/store";
 import { setupAdminCookie } from "./auth-helper";
 import { createTask, runTask } from "@/lib/server/tasks";
+import { FAKE_PROVIDER_ID, installFakeProvider } from "./fake-provider";
 import { usageReport } from "@/lib/server/usage";
 import { GET as templatesGET } from "@/app/api/provider-templates/route";
 import { GET as routingGET, PUT as routingPUT } from "@/app/api/routing/route";
@@ -35,6 +36,7 @@ beforeAll(async () => {
   process.env.ICD_DATA_DIR = dataDir;
   await __resetStoreForTests();
   cookie = await setupAdminCookie();
+  await installFakeProvider();
 });
 afterAll(async () => {
   await __resetStoreForTests();
@@ -81,6 +83,7 @@ describe("新供应商适配器请求构造", () => {
       expect(getAdapter(id).id).toBe(id);
     }
     expect(PROVIDER_TEMPLATES.length).toBeGreaterThanOrEqual(16);
+    expect(PROVIDER_TEMPLATES.some((t) => t.id === "mock" || t.adapterId === "mock")).toBe(false);
   });
   it("异步视频适配器 mock fetch 提交+轮询取 URL", async () => {
     let polls = 0;
@@ -114,7 +117,7 @@ describe("供应商配置中心", () => {
     expect(JSON.stringify(inst)).not.toContain("sk-secret-123");
     const listed = await listInstances();
     expect(JSON.stringify(listed)).not.toContain("sk-secret-123");
-    expect(listed.some((i) => i.id === "mock")).toBe(true);
+    expect(listed.some((i) => i.id === "mock")).toBe(false);
 
     const updated = await updateInstance(inst.id, { group: "backup" });
     expect(updated.group).toBe("backup");
@@ -123,21 +126,21 @@ describe("供应商配置中心", () => {
     await expect(setRouting({ video: { primaryInstanceId: inst.id } }))
       .rejects.toThrow(/不支持用途/);
     const routing = await setRouting({
-      text: { primaryInstanceId: inst.id, fallbackInstanceIds: ["mock"], fallbackPolicy: "on_retryable" },
+      text: { primaryInstanceId: inst.id, fallbackInstanceIds: [FAKE_PROVIDER_ID], fallbackPolicy: "on_retryable" },
     });
     expect(routing.text.primaryInstanceId).toBe(inst.id);
 
     const routingRes = await routingGET(req("GET", "/api/routing"));
     expect((await routingRes.json()).data.text.primaryInstanceId).toBe(inst.id);
-    const putRes = await routingPUT(req("PUT", "/api/routing", { text: { primaryInstanceId: "mock" } }));
+    const putRes = await routingPUT(req("PUT", "/api/routing", { text: { primaryInstanceId: FAKE_PROVIDER_ID } }));
     expect(putRes.status).toBe(200);
 
     expect(await deleteInstance(inst.id)).toBe(true);
     const after = await readDb();
-    expect(after.routing.text.primaryInstanceId).toBe("mock");
+    expect(after.routing.text.primaryInstanceId).toBe(FAKE_PROVIDER_ID);
   });
 
-  it("连通性测试 models 模式真实请求（mock fetch）+ Mock 跳过", async () => {
+  it("连通性测试 models 模式真实请求（假 fetch）+ 无 Key 明确失败", async () => {
     const inst = await createInstance({ templateId: "anthropic", name: "Claude主", apiKey: "sk-ant" });
     const fetchFn = async (url: string, init?: RequestInit) => {
       expect(url).toContain("/models");
@@ -147,8 +150,11 @@ describe("供应商配置中心", () => {
     const r = await testInstance(inst.id, { fetchFn: fetchFn as never });
     expect(r.ok).toBe(true);
     expect(r.models).toContain("claude-sonnet-4-5");
-    const mock = await testInstance("mock");
-    expect(mock).toMatchObject({ ok: true, mode: "skip" });
+    const noKey = await createInstance({ templateId: "anthropic", name: "无Key" });
+    const failed = await testInstance(noKey.id);
+    expect(failed.ok).toBe(false);
+    expect(failed.message).toContain("未配置 API Key");
+    await deleteInstance(noKey.id);
     await deleteInstance(inst.id);
   });
 
@@ -180,7 +186,7 @@ describe("执行队列与路由执行", () => {
       baseUrl: "http://127.0.0.1:9/v1", maxRetries: 0, timeoutMs: 1500,
     });
     await setRouting({
-      text: { primaryInstanceId: bad.id, fallbackInstanceIds: ["mock"], fallbackPolicy: "on_retryable" },
+      text: { primaryInstanceId: bad.id, fallbackInstanceIds: [FAKE_PROVIDER_ID], fallbackPolicy: "on_retryable" },
     });
     const db = await readDb();
     const projectId = db.projects[0].id;
@@ -190,12 +196,12 @@ describe("执行队列与路由执行", () => {
     });
     const done = await runTask(task.id);
     expect(done.status).toBe("succeeded");
-    expect(done.instanceId).toBe("mock");
+    expect(done.instanceId).toBe(FAKE_PROVIDER_ID);
     expect(done.fallbackAttempts?.[0].instanceId).toBe(bad.id);
     const usage = await usageReport({ projectId });
     expect(usage.byInstance.some((b) => b.key === bad.id && b.failed >= 1)).toBe(true);
     expect(usage.recent.some((e: any) => e.fallbackFrom === bad.id)).toBe(true);
-    await setRouting({ text: { primaryInstanceId: "mock", fallbackInstanceIds: [], fallbackPolicy: "never" } });
+    await setRouting({ text: { primaryInstanceId: FAKE_PROVIDER_ID, fallbackInstanceIds: [], fallbackPolicy: "never" } });
     await deleteInstance(bad.id);
   });
 });
@@ -207,12 +213,11 @@ describe("阶段执行引擎", () => {
     expect(extractJson("无 JSON")).toBeNull();
   });
 
-  it("Mock 路由下文本阶段 planned、锚点/视频/配音/QC 真实执行入账", async () => {
+  it("测试假供应商路由下文本/锚点/视频/配音/QC 执行入账", async () => {
     const db = await readDb();
     const projectId = db.projects[0].id;
     const outline = await executeStage(projectId, "outline");
-    expect(outline.status).toBe("planned");
-    expect(outline.message).toContain("Mock");
+    expect(outline.status).toBe("succeeded");
 
     const anchor = await executeStage(projectId, "anchor");
     expect(anchor.status).toBe("succeeded");
@@ -241,6 +246,14 @@ describe("阶段执行引擎", () => {
     expect(usage.byPurpose.some((b) => b.key === "image")).toBe(true);
   });
 
+  it("未配置用途路由明确报错引导配置，不虚拟生成", async () => {
+    await setRouting({ text: { primaryInstanceId: null, fallbackInstanceIds: [], fallbackPolicy: "never" } });
+    const db = await readDb();
+    await expect(executeStage(db.projects[0].id, "outline"))
+      .rejects.toThrow(/未配置主供应商.*供应商配置页/);
+    await setRouting({ text: { primaryInstanceId: FAKE_PROVIDER_ID } });
+  });
+
   it("真实文本路由（本地假网关）大纲拆解写回五件套", async () => {
     // 用 updateDb 注入一个指向不可达地址的实例会失败；这里验证失败明确报错不落脏数据
     const inst = await createInstance({
@@ -254,7 +267,7 @@ describe("阶段执行引擎", () => {
     await expect(executeStage(projectId, "outline")).rejects.toThrow();
     const after = await readDb();
     expect(JSON.stringify(after.projects[0].nodes.find((n) => n.type === "outline")?.data)).toBe(before);
-    await setRouting({ text: { primaryInstanceId: "mock" } });
+    await setRouting({ text: { primaryInstanceId: FAKE_PROVIDER_ID } });
     await deleteInstance(inst.id);
     await updateDb((d) => { d.usageEvents = d.usageEvents.slice(-200); });
   });

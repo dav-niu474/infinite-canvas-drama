@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
 
 /**
- * 单节点生成：{ nodeId, providerId?（默认 mock）, kind?, prompt?, model?, params?, idempotencyKey?, wait? }
+ * 单节点生成：{ nodeId, providerId?（缺省按用途路由，未配置明确报错）, kind?, prompt?, model?, params?, idempotencyKey?, wait? }
  * 建任务并执行；带相同 idempotencyKey 重复调用返回已有任务不重复扣费。
  */
 export async function POST(req: Request, ctx: Ctx) {

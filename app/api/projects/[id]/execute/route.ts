@@ -7,7 +7,7 @@ type Ctx = { params: Promise<{ id: string }> };
 /**
  * 阶段执行：{ stage } 单阶段，或 { pipeline:true, stages? } 全流程顺序执行。
  * stage: outline|character|art|script|staging|storyboard|anchor|video|voice|editor|qc
- * 文本阶段走 text 路由真实 LLM（Mock时返回 planned 保留初稿）；媒体阶段建任务走队列。
+ * 文本阶段走 text 路由真实 LLM，未配置明确报错；媒体阶段建任务走队列。
  */
 export async function POST(req: Request, ctx: Ctx) {
   return handle(async () => {

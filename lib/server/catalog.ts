@@ -36,17 +36,14 @@ export interface ProviderTemplate {
   keyHint: string;
   /** 调用脚本标识：builtin:<adapterId>，实例可覆盖为自定义脚本描述 */
   script: string;
-  /** 连通性测试方式：models=GET 模型清单，generate=最小生成请求，skip=Mock */
-  testMode: "models" | "generate" | "skip";
+  /** 连通性测试方式：models=GET 模型清单，generate=最小生成请求 */
+  testMode: "models" | "generate";
   note?: string;
 }
 
 const t = (x: ProviderTemplate) => x;
 
 export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
-  t({ id: "mock", name: "Mock 演示生成器", adapterId: "mock", channel: "本地", purposes: ["text", "image", "video", "voice"],
-    defaultBaseUrl: "", models: [{ id: "mock-v1", purposes: ["text", "image", "video", "voice"], unitPrice: 0, unit: "免费演示" }],
-    keyUrl: "", keyHint: "无需 Key，只记账不真实扣费", script: "builtin:mock", testMode: "skip" }),
   t({ id: "openai-compat", name: "OpenAI 兼容聚合（文本）", adapterId: "openai-text", channel: "聚合网关", purposes: ["text"],
     defaultBaseUrl: "https://api.openai.com/v1",
     models: [

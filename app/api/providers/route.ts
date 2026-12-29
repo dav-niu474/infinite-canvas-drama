@@ -18,7 +18,7 @@ async function mergedProviders(): Promise<SanitizedProvider[]> {
     list.push({
       id: adapter.id, name: adapter.id, channel: "", group: "", apiKey: "",
       purposes: adapter.kinds, script: `builtin:${adapter.id}`,
-      enabled: adapter.id === "mock", hasKey: false, model: adapter.defaultModel,
+      enabled: false, hasKey: false, model: adapter.defaultModel,
     });
   }
   // 给已有条目补适配器默认模型（未配置 model 时展示用）

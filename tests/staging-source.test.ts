@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { demoProject } from "@/lib/demo";
 import {
-  applyPlacementMove, generateBlockingSentence, mockRecognizeScene, normalizeStagingData,
+  applyPlacementMove, generateBlockingSentence, normalizeStagingData,
 } from "@/lib/staging";
 import {
   collectSourceTags, filterSourceTags, sourceTagStats, unverifiedStatedTags,
   withDefaultSourceTags,
 } from "@/lib/source-tags";
 import { parseRecognizeOutput, recognizeSceneImage } from "@/lib/server/adapters/vision";
-import { mockAdapter } from "@/lib/server/adapters/mock";
 import { openAITextAdapter } from "@/lib/server/adapters/text";
 
 describe("开场站位：走位句程序生成与拖拽落位", () => {
@@ -38,25 +37,11 @@ describe("开场站位：走位句程序生成与拖拽落位", () => {
     expect(moved.blockingSentence).toContain(item.name);
   });
 
-  it("Mock 认图返回 4–20 件并标草稿", () => {
-    const r = mockRecognizeScene({ sceneName: "夜渡口", anchors: ["补丁船篷", "油灯木桩"] });
-    expect(r.recognized.length).toBeGreaterThanOrEqual(4);
-    expect(r.recognized.length).toBeLessThanOrEqual(20);
-    expect(r.readFrom).toBe("prompt");
-    expect(r.note).toContain("Mock");
-  });
 });
 
 describe("识图适配器", () => {
-  it("Mock 显式选择返回示例识别", async () => {
-    const out = await recognizeSceneImage(mockAdapter, { apiKey: "" }, {
-      sceneName: "夜渡口", anchors: ["船篷"], idempotencyKey: "t1",
-    });
-    expect(out.readFrom).toBe("prompt");
-    expect(out.recognized.length).toBeGreaterThanOrEqual(4);
-  });
 
-  it("真实模型无图明确报错，不静默 Mock", async () => {
+  it("真实模型无图明确报错，不推算草稿", async () => {
     await expect(recognizeSceneImage(openAITextAdapter, { apiKey: "k" }, {
       sceneName: "夜渡口", idempotencyKey: "t2",
     })).rejects.toThrow(/imageUrl/);

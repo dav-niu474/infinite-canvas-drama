@@ -3,6 +3,8 @@ import { demoProject } from "@/lib/demo";
 import { runGates, estimateScriptSeconds } from "@/lib/gates";
 import { compileSegment, buildSrt } from "@/lib/compiler";
 import { buildQuote, executeQuote, markDownstreamStale, totalSpent } from "@/lib/project";
+import { testQuoteExecutor } from "./fake-provider";
+
 
 describe("质量门", () => {
   it("演示集全部过门", () => {
@@ -64,16 +66,16 @@ describe("报价、幂等与过期传导", () => {
   it("批准执行生成 take 与账，重复批准不二次扣费", async () => {
     const p = demoProject();
     const q = buildQuote(p);
-    const done = await executeQuote(p, q);
+    const done = await executeQuote(p, q, testQuoteExecutor);
     expect(done.nodes.filter((n) => n.type === "segment").every((n) => n.takes.length === 1)).toBe(true);
     expect(totalSpent(done)).toBeCloseTo(q.total);
-    const again = await executeQuote(done, q);
+    const again = await executeQuote(done, q, testQuoteExecutor);
     expect(totalSpent(again)).toBeCloseTo(q.total);
     expect(again.ledger.length).toBe(done.ledger.length);
   });
   it("改锚点下游标 stale，重跑报价只算受影响批", async () => {
     const p = demoProject();
-    const done = await executeQuote(p, buildQuote(p));
+    const done = await executeQuote(p, buildQuote(p), testQuoteExecutor);
     const heroine = done.nodes.find((n) => n.title.includes("沈青禾"))!;
     const stale = markDownstreamStale(done, heroine.id, "沈青禾锚点 v2→v3");
     const staleSegs = stale.nodes.filter((n) => n.type === "segment" && n.status === "stale");

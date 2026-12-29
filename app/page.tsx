@@ -34,7 +34,7 @@ import {
  * 四视图：项目首页片单（直达企划案）→ 企划案独立页 → 分集纯生产视图 → 纵深景别画布。
  * 数据全部走服务端 API（lib/api-client），以服务端返回为准刷新。
  * localStorage 只作离线缓存：API 不可用时明确报错并标注缓存时间，写操作禁用，
- * 绝不静默回退本地造假数据。生成默认 Mock（界面明说），真实供应商走 BYOK。
+ * 绝不静默回退本地造假数据。生成走已配置真实供应商，未配置明确报错引导配置。
  */
 const LS_CACHE_KEY = "infinite-canvas-drama-offline-cache-v2";
 const LS_GUIDE_KEY = "infinite-canvas-drama-guide-v1";
@@ -183,7 +183,7 @@ export default function Page() {
   const [apiError, setApiError] = useState<string | null>(null);
   const [offlineCacheAt, setOfflineCacheAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [genProviderId, setGenProviderId] = useState("mock");
+  const [genProviderId, setGenProviderId] = useState("");
   const [newNodeType, setNewNodeType] = useState<NodeType>("text");
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
   const [enabledDrafts, setEnabledDrafts] = useState<Record<string, boolean>>({});
@@ -239,7 +239,7 @@ export default function Page() {
         list = [created];
         setNotice("服务端暂无项目，已创建演示集《渡口》。点海报进入分集页，或点「开始演示」走一遍完整流水线。");
       } else {
-        setNotice("片单已就绪：点海报进分集页；「开始演示」一键创建《长安夜行人》走 8 步引导。生成默认 Mock，真实供应商走 BYOK。");
+        setNotice("片单已就绪：点海报进分集页；「开始演示」一键创建《长安夜行人》走 8 步引导。生成走已配置真实供应商，未配置请先去供应商配置页填 Key 并选路由。");
       }
       setProjects(list);
       setApiError(null);
@@ -343,7 +343,7 @@ export default function Page() {
       setProjects(await api.listProjects());
       setShowCreate(false);
       await openProject(created.id, "episodes");
-      setNotice(`《${stripTitle(title)}》已立项：封面配色与宣传语按「${form.genre}」自动生成，五件套与 ${form.episodes} 集梗概为 Mock 初稿，可在大纲页编辑。`);
+      setNotice(`《${stripTitle(title)}》已立项：封面配色与宣传语按「${form.genre}」自动生成，五件套与 ${form.episodes} 集梗概为模板初稿，可在大纲页编辑；配置文本供应商后可真实拆解。`);
     } catch (err) { showError(err, "新建项目失败"); } finally { setBusy(null); }
   };
 
@@ -361,7 +361,7 @@ export default function Page() {
       await openProject(target.id, "episodes");
       setNotice(existing
         ? "已回到未完成的演示案例《长安夜行人》，引导从第 1 步重新开始（已完成的操作不会重复扣费）。"
-        : "演示案例《长安夜行人》已创建：12 集悬疑、裴行之/沈砚/老刘、长安夜街、铜更牌。跟着右下角引导走 8 步，全程 Mock。");
+        : "演示案例《长安夜行人》已创建：12 集悬疑、裴行之/沈砚/老刘、长安夜街、铜更牌。跟着右下角引导走 8 步，生成步走已配置真实供应商，未配置会停下引导配置。");
     } catch (err) { showError(err, "开始演示失败"); } finally { setBusy(null); }
   };
 
@@ -588,7 +588,7 @@ export default function Page() {
       const q = await api.createQuote(project.id, { onlyStale });
       setQuote(q);
       setNotice(q.lines.length
-        ? `报价单已出（服务端存单）：${q.lines.length} 项合计 ¥${q.total}（预算 ¥${q.budget}），批准后才生成。${genProviderId === "mock" ? "当前为 Mock，只记账不真实扣费。" : ""}`
+        ? `报价单已出（服务端存单）：${q.lines.length} 项合计 ¥${q.total}（预算 ¥${q.budget}），批准后按用途路由真实生成并计费；未配置供应商会明确报错。`
         : "没有待生成节点（已生成的不会重复报价）。");
       return q;
     } catch (err) { showError(err, "出报价单失败"); return null; } finally { setBusy(null); }
@@ -603,26 +603,26 @@ export default function Page() {
   }, []);
 
   const doGenerate = useCallback(async (quoteOverride?: Quote | null, providerOverride?: string) => {
-    const providerId = providerOverride ?? genProviderId;
+    const providerId = providerOverride ?? (genProviderId || undefined);
     const q = quoteOverride ?? quote;
-    if (!project || !q || !guardOnline()) return;
+    if (!project || !q || !guardOnline()) return false;
     setBusy("生成");
     try {
-      const result = await api.approveQuote(project.id, q.id, { providerId, wait: false });
+      const result = await api.approveQuote(project.id, q.id, { providerId: providerId || undefined, wait: false });
       mergeTasks(result.tasks);
       if (result.alreadyExecuted) {
         setNotice("该报价已执行过（幂等），不会重复扣费。");
         setQuote(null);
         await refresh(project.id);
-        return;
+        return true;
       }
       if (result.tasks.length === 0) {
         setQuote(null);
         await refresh(project.id);
         setNotice("报价无待生成项，已标记执行。");
-        return;
+        return true;
       }
-      setNotice(`已批准，${result.tasks.length} 个生成任务排队中（供应商 ${providerId}${providerId === "mock" ? "，Mock 演示" : ""}），轮询进度中…`);
+      setNotice(`已批准，${result.tasks.length} 个生成任务排队中（${providerId ? `供应商 ${providerId}` : "按用途路由"}），轮询进度中…`);
       const done = await api.waitForProjectTasks(
         project.id, { batchId: `batch-${q.id}` },
         { intervalMs: 700, onUpdate: (ts) => {
@@ -638,12 +638,15 @@ export default function Page() {
       if (failed.length === 0) {
         setQuote(null);
         setNotice(`生成完成：${succeeded.length} 个任务成功，视频节点已同步完成，累计已花见用量账。重复批准同一报价不会二次扣费。`);
+        return true;
       } else {
         setNotice(`生成结束：成功 ${succeeded.length}、失败 ${failed.length}（${failed.map((t) => `[${t.error?.code ?? "error"}] ${t.error?.message ?? ""}`).join("；")}）。可用「只续跑失败段」重试，成功段不重复扣费。`);
+        return false;
       }
     } catch (err) {
-      showError(err, "批准生成失败");
+      showError(err, "批准生成失败，请先到供应商配置页填写 Key 并在用途路由中选中");
       await refresh(project.id).catch(() => undefined);
+      return false;
     } finally { setBusy(null); }
   }, [project, quote, guardOnline, genProviderId, mergeTasks, refresh, showError]);
 
@@ -651,7 +654,7 @@ export default function Page() {
     if (!project || !guardOnline()) return;
     setBusy("单节点生成");
     try {
-      const task = await api.generate(project.id, { nodeId: node.id, providerId: providerOverride ?? genProviderId, wait: false });
+      const task = await api.generate(project.id, { nodeId: node.id, providerId: providerOverride ?? (genProviderId || undefined), wait: false });
       mergeTasks([task]);
       setNotice(`节点「${node.title}」生成任务已创建（${TASK_STATUS_LABEL[task.status]}），轮询中…`);
       const done = await api.waitForTask(task.id, { intervalMs: 700, onUpdate: mergeTasks });
@@ -726,9 +729,16 @@ export default function Page() {
     if (!project || !guardOnline()) return;
     setBusy("认图");
     try {
-      const r = await api.recognizeStaging(project.id, { providerId: genProviderId });
+      const scene = project.nodes.find((n) => n.type === "scene");
+      const sceneTake = scene && scene.activeTakeIndex >= 0 ? scene.takes[scene.activeTakeIndex] : undefined;
+      const imageUrl = sceneTake?.output && /^(https?:|data:)/.test(sceneTake.output) ? sceneTake.output : undefined;
+      if (!imageUrl) {
+        setNotice("识图未配置场景图：请先用生图供应商生成场景空景图，再认图。未配置真实多模态模型时也不会推算草稿。");
+        return;
+      }
+      const r = await api.recognizeStaging(project.id, { imageUrl });
       await refresh(project.id);
-      setNotice(`认图完成（${r.staging.readFrom === "image" ? "场景图实认" : "推算草稿"}，${r.staging.recognized.length} 件）：${r.note ?? ""}`);
+      setNotice(`认图完成（场景图实认，${r.staging.recognized.length} 件）：${r.note ?? ""}`);
     } catch (err) { showError(err, "认图失败"); } finally { setBusy(null); }
   };
   const importNovel = async () => {
@@ -991,20 +1001,20 @@ export default function Page() {
         }
         case "generate": {
           enterCanvas(episodes[0]);
-          setGenProviderId("mock");
           const q = quote ?? await doQuote(false);
-          if (q && q.lines.length) await doGenerate(q, "mock");
-          else setNotice("没有待生成项：本集已生成过，不会重复扣费。");
+          if (q && q.lines.length) {
+            const okGen = await doGenerate(q);
+            if (!okGen) return; // 未配置/失败停在此步，引导配置真实供应商
+          } else setNotice("没有待生成项：本集已生成过，不会重复扣费。");
           break;
         }
         case "qc": {
           enterCanvas(episodes[0]);
-          const fresh = await refresh(project.id);
-          for (const type of ["editor", "qc"] as NodeType[]) {
-            const node = fresh.nodes.find((n) => n.type === type);
-            if (node) await generateNode(node, "mock");
-          }
+          const editorRes = await api.executeStage(project.id, "editor");
+          const qcRes = await api.executeStage(project.id, "qc");
+          await refresh(project.id);
           await runQualityGates();
+          setNotice(`剪辑：${editorRes.message}；QC：${qcRes.message}`);
           break;
         }
         case "export": {
@@ -1082,7 +1092,7 @@ export default function Page() {
       <header className="topbar">
         <div>
           <div className="brand">无限画布<em>短剧台</em></div>
-          <div className="sub">小说 → 短剧一站式生产 · 生成默认 Mock，真实供应商 BYOK</div>
+          <div className="sub">小说 → 短剧一站式生产 · 真实供应商生成，未配置明确引导</div>
         </div>
         <nav style={{ display: "flex", gap: 6, marginLeft: 18 }}>
           <button className={view === "home" ? "primary" : "ghost"} onClick={() => setView("home")}>片单首页</button>
@@ -1170,7 +1180,7 @@ export default function Page() {
                       <span>已花 ¥{prog.spent.toFixed(2)} / 预算 ¥{prog.budget}</span>
                     </div>
                     <div className="meta-line">
-                      <span className="mock-note">{isDemoCase(p) ? "演示案例 · Mock 生成" : "Mock 初稿 · 可接 BYOK"}</span>
+                      <span className="note">{isDemoCase(p) ? "演示案例 · 需配置供应商生成" : "模板初稿 · 配置供应商后真实生成"}</span>
                       <button className="ghost danger" style={{ padding: "2px 8px" }} disabled={!!busy || offline}
                         onClick={(e) => { e.stopPropagation(); void deleteProjectById(p); }}>删除</button>
                     </div>
@@ -1202,7 +1212,7 @@ export default function Page() {
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <span className="tag">{project.meta.genre}</span>
               <span className="tag plain">{project.meta.style}</span>
-              {isDemoCase(project) && <span className="tag">演示案例 · Mock</span>}
+              {isDemoCase(project) && <span className="tag">演示案例</span>}
             </div>
             <div className="big-title" style={{ marginTop: 16 }}>{stripTitle(project.title)}</div>
             <div className="logline">{loglineOf(project)}</div>
@@ -1211,7 +1221,7 @@ export default function Page() {
               <div className="metric"><div className="v">{project.meta.episodes}</div><div className="k">总集数</div></div>
               <div className="metric"><div className="v">{project.meta.episodeSeconds}s</div><div className="k">单集时长</div></div>
               <div className="metric"><div className="v">{project.meta.aspect}</div><div className="k">画幅</div></div>
-              <div className="metric"><div className="v">¥{spent.toFixed(2)}</div><div className="k">已花（Mock 记账）</div></div>
+              <div className="metric"><div className="v">¥{spent.toFixed(2)}</div><div className="k">已花</div></div>
               <div className="metric"><div className="v">¥{project.meta.budget}</div><div className="k">预算</div></div>
               <div className="metric"><div className="v">{projectProgress(project).percent}%</div><div className="k">制作进度</div></div>
             </div>
@@ -1303,7 +1313,7 @@ export default function Page() {
             <div style={{ marginTop: 8 }}>
               预算 ¥{project.meta.budget} · 已花 <b className="gold">¥{spent.toFixed(2)}</b>
               {ledger ? ` · 剩余 ¥${ledger.remaining.toFixed(2)}` : "（离线缓存估算）"}
-              <div className="mock-note">Mock 生成只记账不真实扣费；真实供应商需 BYOK 配置 Key。</div>
+              <div className="note">生成走已配置真实供应商并真实计费；未配置请去供应商配置页填 Key 并选用途路由。</div>
             </div>
             <div className="btn-row">
               <button onClick={() => setView("episodes")}>← 分集页</button>
@@ -1331,13 +1341,12 @@ export default function Page() {
               <div key={pr.id} style={{ marginBottom: 12 }}>
                 <div>
                   {pr.name} <span className="muted">{pr.channel}/{pr.group}</span>{" "}
-                  <span style={{ color: pr.id === "mock" || pr.hasKey ? "var(--ok)" : "var(--warn)", fontSize: 11 }}>
-                    {pr.id === "mock" ? "无需 Key" : pr.hasKey ? "Key 已配置" : "未配置 Key"}
+                  <span style={{ color: pr.hasKey ? "var(--ok)" : "var(--warn)", fontSize: 11 }}>
+                    {pr.hasKey ? "Key 已配置" : "未配置 Key"}
                   </span>
                 </div>
                 {pr.model && <div className="muted" style={{ fontSize: 11 }}>模型 {pr.model}</div>}
-                {pr.id !== "mock" && (
-                  <>
+                <>
                     <input type="password" autoComplete="off"
                       placeholder={pr.hasKey ? "已配置（留空保留，填新值覆盖）" : "API Key（留空则不可用，不静默降档）"}
                       value={keyDrafts[pr.id] ?? ""}
@@ -1354,8 +1363,7 @@ export default function Page() {
                         <button disabled={!!busy || offline} onClick={() => void clearProviderKey(pr)}>清除 Key</button>
                       )}
                     </div>
-                  </>
-                )}
+                </>
               </div>
             ))}
 
@@ -1374,10 +1382,11 @@ export default function Page() {
               <button disabled={!!busy || offline} onClick={() => void doQuote(true)}>只重跑过期</button>
               <select value={genProviderId} disabled={offline}
                 onChange={(e) => setGenProviderId(e.target.value)}
-                title="生成供应商（真实供应商无 Key 会明确报错，不降档 Mock）">
+                title="生成供应商（默认按用途路由；无 Key / 未配置会明确报错）">
+                <option value="">按用途路由（供应商配置中心）</option>
                 {providers.map((pr) => (
                   <option key={pr.id} value={pr.id}>
-                    {pr.name}{pr.id !== "mock" && !pr.hasKey ? "（无 Key）" : ""}
+                    {pr.name}{!pr.hasKey ? "（无 Key）" : ""}
                   </option>
                 ))}
               </select>
@@ -1462,7 +1471,7 @@ export default function Page() {
                 <div className="quote-line" style={{ fontWeight: 700, marginTop: 6 }}>
                   <span>合计 / 预算 ¥{quote.budget}</span><span className="gold">¥{quote.total.toFixed(2)}</span>
                 </div>
-                {genProviderId === "mock" && <div className="mock-note">Mock 生成：金额只入账演示，不真实扣费。</div>}
+                <div className="note">批准后按用途路由真实生成并计费；未配置供应商会明确报错，不会虚拟生成。</div>
               </>
             )}
             {gates.length > 0 && (
@@ -1511,7 +1520,7 @@ export default function Page() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3>新建项目</h3>
             <div className="muted" style={{ fontSize: 13 }}>
-              按题材自动匹配海报、宣传语与五件套初稿（Mock 初稿，可编辑）；粘贴小说原文后梗概会引用开篇。
+              按题材自动匹配海报、宣传语与五件套模板初稿（可编辑，配置文本供应商后可真实拆解）；粘贴小说原文后梗概会引用开篇。
             </div>
             <div className="cover-preview">
               <div className="cover-mini">
@@ -1565,9 +1574,9 @@ export default function Page() {
             <>
               <div className="step-no">演示完成 · 《长安夜行人》</div>
               <h3>一条流水线走通了</h3>
-              <p>立项 → 拍板骨架 → 定锚点 → 质量门 → 报价批准 → Mock 生成 → 剪辑 QC → 成片导出，全部真实执行并落服务端。</p>
+              <p>立项 → 拍板骨架 → 定锚点 → 质量门 → 报价批准 → 真实生成 → 剪辑 QC → 成片导出，全部真实执行并落服务端。</p>
               <div className="summary-grid">
-                <div className="cell"><div className="v">¥{spent.toFixed(2)}</div><div className="k">总费用（Mock 记账）</div></div>
+                <div className="cell"><div className="v">¥{spent.toFixed(2)}</div><div className="k">总费用</div></div>
                 <div className="cell">
                   <div className="v">{project.meta.episodes} 集 · {project.meta.aspect}</div>
                   <div className="k">成片信息 · 单集 {project.meta.episodeSeconds}s{editorTake ? ` · ${editorTake.output}` : ""}</div>
@@ -1604,7 +1613,7 @@ export default function Page() {
                 <button disabled={!!busy} onClick={guideSkip}>跳过此步</button>
                 <button className="ghost" onClick={guideExit}>退出引导</button>
               </div>
-              <div className="mock-note" style={{ marginTop: 8 }}>演示全程 Mock 生成，只记账不真实扣费；每步都真实调用服务端接口。</div>
+              <div className="note" style={{ marginTop: 8 }}>演示每步都真实调用服务端接口；生成步走已配置真实供应商，未配置会停下引导配置。</div>
             </>
           )}
         </div>
@@ -1850,7 +1859,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
           <div className="toc-progress">
             五件套已确认 {confirmed.size}/5
             <div className="progress-track"><div className="progress-fill" style={{ width: `${(confirmed.size / 5) * 100}%` }} /></div>
-            <div className="mock-note" style={{ marginTop: 8 }}>方向键 ← → 翻页；确认本章后自动进入下一页。</div>
+            <div className="note" style={{ marginTop: 8 }}>方向键 ← → 翻页；确认本章后自动进入下一页。</div>
           </div>
         </aside>
         <div className="pitch-stage" ref={stageRef}>
@@ -1866,7 +1875,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
           <span className="tag">{project.meta.genre}</span>
           <span className="tag plain">{project.meta.style}</span>
           <span className="tag plain">系列企划案 Series Bible</span>
-          {isDemoCase(project) && <span className="tag">演示案例 · Mock</span>}
+          {isDemoCase(project) && <span className="tag">演示案例</span>}
         </div>
         <div className="pitch-title">{stripTitle(project.title)}</div>
         <div className="pitch-logline">{loglineOf(project)}</div>
@@ -1875,7 +1884,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
           <div className="metric"><div className="v">{project.meta.episodes}</div><div className="k">总集数</div></div>
           <div className="metric"><div className="v">{project.meta.episodeSeconds}s</div><div className="k">单集时长</div></div>
           <div className="metric"><div className="v">{project.meta.aspect}</div><div className="k">画幅</div></div>
-          <div className="metric"><div className="v">¥{prog.spent.toFixed(2)}</div><div className="k">已花（Mock 记账）</div></div>
+          <div className="metric"><div className="v">¥{prog.spent.toFixed(2)}</div><div className="k">已花</div></div>
           <div className="metric"><div className="v">¥{project.meta.budget}</div><div className="k">预算</div></div>
           <div className="metric"><div className="v">{confirmed.size}/5</div><div className="k">五件套已确认</div></div>
           <div className="metric"><div className="v">{skeletonApproved ? "已拍板" : "待拍板"}</div><div className="k">骨架确认门</div></div>
@@ -1911,7 +1920,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
             </div>
           ))}
         </div>
-        {!outline && <p className="warn">本项目没有大纲节点，五件套为空；新建项目会自动生成 Mock 初稿。</p>}
+        {!outline && <p className="warn">本项目没有大纲节点，五件套为空；新建项目会自动生成模板初稿。</p>}
       </>
       )}
 
@@ -2037,7 +2046,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
                 </g>
               ))}
             </svg>
-            <div className="mock-note">横轴集号，纵轴爽点强度；金色大点为 ≥90 爆点集，间隔压在 3 集以内必有高点。</div>
+            <div className="note">横轴集号，纵轴爽点强度；金色大点为 ≥90 爆点集，间隔压在 3 集以内必有高点。</div>
           </div>
           <div className="field-group">
             {curve.slice(0, 24).map((c) => (
@@ -2083,7 +2092,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
                   <h4>{c.title}</h4>
                   <p>{c.synopsis}</p>
                   <div className="hook-line">钩子：{c.hook}<br />悬念：{c.suspense}</div>
-                  <div className="mock-note" style={{ marginTop: 8 }}>点卡进本集画布 →</div>
+                  <div className="note" style={{ marginTop: 8 }}>点卡进本集画布 →</div>
                   </div>
                 </article>
               );
@@ -2123,7 +2132,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
                     </div>
                     <span className="gold">{a.share}%</span>
                   </div>
-                  <div className="mock-note">资产预算占比 · 预估 ¥{a.estCost.toFixed(2)}（示意价）</div>
+                  <div className="note">资产预算占比 · 预估 ¥{a.estCost.toFixed(2)}（示意价）</div>
                 </div>
               </div>
             ))}
@@ -2135,7 +2144,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
               ))}
             </div>
           )}
-          <div className="mock-note" style={{ marginTop: 14 }}>
+          <div className="note" style={{ marginTop: 14 }}>
             海报视觉：{pal.label} · 资产图为演示视觉资产，真实生成走 BYOK 图像供应商时以锚点图为准；成本占比按角色/场景/道具权重估算。
           </div>
           {regenBlock(PITCH_SECTIONS[4])}
@@ -2244,8 +2253,8 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
             </div>
           )}
           <SourceTagList tags={collectSourceTags(withDefaultSourceTags(project as never))} title="全剧来源标注（stated 附原文证据）" />
-          <div className="mock-note" style={{ marginTop: 14 }}>
-            五件套为 Mock 初稿；真实拆解接 LLM 后同流程执行。锁定后小改只影响相关集，大改触发重新拍板；已成片集不受影响。
+          <div className="note" style={{ marginTop: 14 }}>
+            五件套为模板初稿；配置文本供应商后可同流程真实拆解。锁定后小改只影响相关集，大改触发重新拍板；已成片集不受影响。
           </div>
         </article>
       )}
@@ -2296,7 +2305,7 @@ const FIELD_LABEL: Record<string, string> = {
   blockingSentence: "走位句", duration: "时长（秒）", sceneIndex: "场次",
   beatRange: "认领节拍", soundscape: "声景", music: "配乐", aspect: "画幅",
   resolution: "分辨率", tracks: "时间线轨道", checks: "QC 检查项",
-  prompt: "生成提示", segmentId: "对应分镜段", mock: "Mock 占位", demoCase: "演示案例",
+  prompt: "生成提示", segmentId: "对应分镜段", demoCase: "演示案例",
 };
 const HIDDEN_FIELDS = new Set(["episodeContents", "hookCurve", "characterCards", "assetCards",
   "sourceTags", "placements", "extras", "readFrom", "sceneName", "pitchConfirmed",
@@ -2438,7 +2447,7 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
       {selected.staleReason && <div className="warn" style={{ marginTop: 10 }}>{selected.staleReason}</div>}
       <div className="btn-row">
         <button disabled={!!busy || offline} onClick={() => onGenerate(selected)}>
-          用 {genProviderId} 生成本节点{genProviderId === "mock" ? "（Mock）" : ""}
+          {genProviderId ? `用 ${genProviderId} 生成本节点` : "按用途路由生成本节点"}
         </button>
         {selected.type === "character" && (
           <button disabled={!!busy || offline} onClick={onBumpAnchor}>更新锚点版本（触发下游过期）</button>
@@ -2456,7 +2465,7 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
           </div>
         ))}
         {hiddenCount > 0 && (
-          <div className="mock-note" style={{ marginTop: 8 }}>
+          <div className="note" style={{ marginTop: 8 }}>
             另有五件套结构化数据 {hiddenCount} 组（人物卡/爽点曲线/分集梗概/资产卡），在大纲企划案页查看与编辑。
           </div>
         )}

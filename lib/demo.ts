@@ -4,7 +4,7 @@ import { withDefaultSourceTags } from "./source-tags";
 
 /**
  * 内置演示集：《渡口》60 集企划（前 12 集手写梗概，其余按弧线生成具体梗概），
- * 第 1 集全流程节点齐全（五件套/三视图/站位/3 段分镜+3 视频/配音/剪辑/QC），Mock 生成。
+ * 第 1 集全流程节点齐全（五件套/三视图/站位/3 段分镜+3 视频/配音/剪辑/QC），骨架为模板初稿，生成走已配置真实供应商。
  * 骨架由 lib/showcase.buildSkeletonProject 生成，与新建项目/演示案例同一口径。
  */
 export function demoProject(): Project {

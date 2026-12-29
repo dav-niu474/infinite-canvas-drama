@@ -1,8 +1,9 @@
 import { PRICES } from "../providers";
 import type { CanvasNode, ConfirmGateId, NodeVersion, Project } from "../types";
-import { fingerprint, uid } from "../types";
+import { uid } from "../types";
 import { getAdapter } from "./adapters";
 import { badRequest, conflict, notFound } from "./http";
+import { allInstances, assertInstanceReady, resolveRoute } from "./provider-center";
 import { readDb, updateDb, type Db } from "./store";
 
 /**
@@ -148,46 +149,40 @@ export function markAllDownstreamStale(project: Project, nodeId: string, reason:
   return marked;
 }
 
-/* ---------------- Mock 文案：与旧版有差异、呼应意见 ---------------- */
-function mockText(node: CanvasNode, scope: string, oldValue: unknown, instruction?: string): unknown {
-  const hint = instruction ? `按「${instruction}」调整：` : "";
-  const tag = fingerprint(`${node.id}|${scope}|${JSON.stringify(oldValue)}|${instruction ?? ""}|${Date.now()}`).slice(0, 4);
-  if (Array.isArray(oldValue)) {
-    const arr = clone(oldValue) as unknown[];
-    if (arr.length && arr.every((x) => typeof x === "string")) {
-      const label = scope.includes("shuangdian") || scope.includes("hooks") ? "爽点强化"
-        : scope.includes("characters") ? "人物补充" : scope.includes("asset") ? "资产补充" : "新增一条";
-      arr.push(`${label}（${tag}）：${hint}${instruction || "把信息差前置到开场三拍，结尾再翻一层"}`);
-      return arr;
-    }
-    // beats/shots/lines 对象数组：改第一项的文本字段
-    if (arr.length && arr[0] && typeof arr[0] === "object") {
-      const first = { ...(arr[0] as Record<string, unknown>) };
-      const key = ["text", "frame", "where"].find((k) => typeof first[k] === "string") ?? "text";
-      first[key] = `${hint}${String(first[key] ?? "")}（新版 ${tag}：节奏收紧，钩子提前）`;
-      arr[0] = first;
-      return arr;
-    }
-    return [...arr, `${hint}新版条目 ${tag}`];
-  }
-  if (oldValue && typeof oldValue === "object") {
-    const obj = { ...(oldValue as Record<string, unknown>) };
-    const key = ["text", "frame", "where"].find((k) => typeof obj[k] === "string") ?? "text";
-    obj[key] = `${hint}${String(obj[key] ?? "")}（新版 ${tag}：${instruction || "情绪更克制，信息差更明确"}）`;
-    return obj;
-  }
-  const old = String(oldValue ?? "");
-  if (scope === "hook") return `${hint}冷开场新版（${tag}）：${old}——但这次先给结果、再藏原因，三拍内把悬念钉住`;
-  if (scope === "suspense") return `${hint}${old}（新版 ${tag}：答案只露一半，逼观众点下一集）`;
-  if (scope.includes("shuangdian")) return `${hint}爽点新版（${tag}）：${old}，间隔压到两集内且每次兑现一半`;
-  if (node.type === "character" || scope === "character" || scope === "profile" || scope === "setting")
-    return `${hint}${old}；新版细节（${tag}）：${instruction || "服装色调压深一档，标志性小动作固定下来便于一致性锁定"}`;
-  return `${hint}${old}（新版 ${tag}：${instruction || "表达更具体、节奏更紧，保留原意但换信息落点"}）`;
-}
-
 function textCost(oldValue: unknown, newValue: unknown, usage?: { totalTokens?: number }): number {
   const tokens = usage?.totalTokens ?? Math.ceil((JSON.stringify(oldValue).length + JSON.stringify(newValue).length) / 2);
   return Math.max(0.01, +(tokens / 1000 * PRICES.textPer1kTokens).toFixed(4));
+}
+
+
+/** 解析真实供应商：显式 providerId（实例或适配器）或用途路由；未配置明确报错 */
+function resolveRegenProvider(db: Db, kind: "text" | "image", providerId?: string) {
+  if (!providerId) {
+    const resolved = resolveRoute(db, kind);
+    const inst = resolved.chain[0];
+    return {
+      providerId: inst.id, adapter: getAdapter(inst.adapterId),
+      config: { apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: resolved.route.model ?? inst.model },
+    };
+  }
+  const inst = allInstances(db).find((i) => i.id === providerId);
+  if (inst) {
+    assertInstanceReady(inst);
+    return {
+      providerId: inst.id, adapter: getAdapter(inst.adapterId),
+      config: { apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: inst.model },
+    };
+  }
+  const adapter = getAdapter(providerId); // 未知 id 明确报错
+  const secret = db.providerSecrets[providerId];
+  if (!secret?.apiKey) {
+    throw badRequest(`${providerId} 未配置 API Key：请到供应商配置页填写 Key 并在用途路由中选中`, "missing_key");
+  }
+  if (secret.enabled === false) throw badRequest(`供应商 ${providerId} 已禁用，请先启用`, "provider_disabled");
+  return {
+    providerId, adapter,
+    config: { apiKey: secret.apiKey, baseUrl: secret.baseUrl, model: secret.model },
+  };
 }
 
 export interface RegenerateInput {
@@ -204,11 +199,10 @@ export async function regenerateCandidate(nodeId: string, input: RegenerateInput
     throw badRequest("mode=instructed 需要 instruction 修改意见", "missing_instruction");
   const { scope, path, kind } = resolveScope(node, input.scope);
   const oldValue = clone(getPath(node.data, path));
-  const providerId = input.providerId || "mock";
   const instruction = input.instruction?.trim() || undefined;
 
   if (kind === "image") {
-    const adapter = getAdapter(providerId === "mock" ? "mock" : providerId);
+    const { providerId, adapter, config } = resolveRegenProvider(db, "image", input.providerId);
     const quote: RegenQuote = {
       kind: "image", model: input.model || adapter.defaultModel, spec: "1 张 · 资产图",
       unitPrice: PRICES.imagePerImage, quantity: 1, total: PRICES.imagePerImage, currency: "CNY",
@@ -216,11 +210,10 @@ export async function regenerateCandidate(nodeId: string, input: RegenerateInput
     if (!input.confirmQuote && !input.quoteApproved) {
       return { requiresQuote: true as const, quote, candidate: null, scope, oldValue, projectId: project.id, nodeId };
     }
-    const secret = db.providerSecrets[providerId];
     const prompt = `短剧资产图重生成：${node.title}。现有设定 ${JSON.stringify(node.data).slice(0, 500)}。${instruction ? `修改意见：${instruction}。` : ""}完整主体不裁切，写实电影感。`;
     const out = await adapter.generate(
       { kind: "image", prompt, model: input.model, idempotencyKey: uid("regen") },
-      { apiKey: secret?.apiKey ?? "", baseUrl: secret?.baseUrl, model: secret?.model },
+      config,
     );
     const candidate: RegenCandidate = {
       id: uid("candidate"), projectId: project.id, nodeId, scope, path, oldValue,
@@ -230,32 +223,26 @@ export async function regenerateCandidate(nodeId: string, input: RegenerateInput
     return { requiresQuote: false as const, quote, candidate, scope, oldValue, projectId: project.id, nodeId };
   }
 
-  let newValue: unknown; let model = "mock-text-v1"; let cost: number;
-  if (providerId === "mock") {
-    newValue = mockText(node, scope, oldValue, instruction);
-    cost = textCost(oldValue, newValue);
-  } else {
-    const adapter = getAdapter(providerId);
-    const secret = db.providerSecrets[providerId];
-    const prompt = [
-      `你是短剧编剧。只重写下面这一小块内容，其余不动。`,
-      `项目《${project.title}》节点「${node.title}」（${node.type}），局部 scope=${scope}。`,
-      `旧版：${JSON.stringify(oldValue)}`,
-      instruction ? `修改意见：${instruction}` : `同条件再出一版，与旧版有明显差异但不偏离原意。`,
-      `只返回替换值本身；旧版是数组/对象就返回同结构 JSON，旧版是字符串就返回纯文本，不要解释。`,
-    ].join("\n");
-    const out = await adapter.generate(
-      { kind: "text", prompt, model: input.model, idempotencyKey: uid("regen") },
-      { apiKey: secret?.apiKey ?? "", baseUrl: secret?.baseUrl, model: secret?.model },
-    );
-    model = out.model;
-    if (typeof oldValue === "string") newValue = out.output.trim();
-    else {
-      try { newValue = JSON.parse(out.output); }
-      catch { throw badRequest("LLM 返回的不是合法 JSON，候选已丢弃、未落库", "invalid_llm_output"); }
-    }
-    cost = textCost(oldValue, newValue, out.usage);
+  const { providerId, adapter, config } = resolveRegenProvider(db, "text", input.providerId);
+  const prompt = [
+    `你是短剧编剧。只重写下面这一小块内容，其余不动。`,
+    `项目《${project.title}》节点「${node.title}」（${node.type}），局部 scope=${scope}。`,
+    `旧版：${JSON.stringify(oldValue)}`,
+    instruction ? `修改意见：${instruction}` : `同条件再出一版，与旧版有明显差异但不偏离原意。`,
+    `只返回替换值本身；旧版是数组/对象就返回同结构 JSON，旧版是字符串就返回纯文本，不要解释。`,
+  ].join("\n");
+  const out = await adapter.generate(
+    { kind: "text", prompt, model: input.model, idempotencyKey: uid("regen") },
+    config,
+  );
+  const model = out.model;
+  let newValue: unknown;
+  if (typeof oldValue === "string") newValue = out.output.trim();
+  else {
+    try { newValue = JSON.parse(out.output); }
+    catch { throw badRequest("LLM 返回的不是合法 JSON，候选已丢弃、未落库", "invalid_llm_output"); }
   }
+  const cost = textCost(oldValue, newValue, out.usage);
   const candidate: RegenCandidate = {
     id: uid("candidate"), projectId: project.id, nodeId, scope, path, oldValue, newValue,
     instruction, mode, providerId, model, cost, baseRevision: node.revision,
@@ -300,7 +287,7 @@ export async function acceptCandidate(nodeId: string, body: Record<string, any>)
     if (cost > 0) {
       ledgerEntry = {
         id: uid("ledger"), at: new Date().toISOString(), nodeId, kind: "charge" as const,
-        amount: cost, note: `局部重生成 ${node.title} · ${scope} · ${candidate.model ?? candidate.providerId ?? "mock"}`,
+        amount: cost, note: `局部重生成 ${node.title} · ${scope} · ${candidate.model ?? candidate.providerId ?? "供应商"}`,
         idempotencyKey: `regen:${candidate.id ?? record.id}`,
       };
       project.ledger.push(ledgerEntry);

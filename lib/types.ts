@@ -41,7 +41,7 @@ export interface Take {
   prompt: string;
   params: Record<string, unknown>;
   inputFingerprint: string;
-  output: string; // 资产 storageKey 或 Mock 占位描述，不存 base64
+  output: string; // 资产 URL/storageKey 或生成结果描述，不存 base64
   cost: number; // 元
 }
 

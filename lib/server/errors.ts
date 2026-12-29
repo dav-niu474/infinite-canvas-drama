@@ -2,7 +2,7 @@
  * 供应商错误分类（服务端）。
  * retryable 语义：只有 429 / 5xx / 网络 / 超时可自动重试；
  * 审核拒绝、鉴权失败、参数错误、缺 Key 重试也不会成功，必须直接暴露给调用方，
- * 绝不静默降档到 Mock。
+ * 绝不虚拟生成。
  */
 
 export type ProviderErrorCode =
@@ -58,7 +58,7 @@ export function isProviderError(err: unknown): err is ProviderError {
 export function missingKeyError(providerId: string): ProviderError {
   return new ProviderError(
     "missing_key",
-    `${providerId} 未配置 API Key：请在供应商面板填写 BYOK Key，或显式选择 Mock 生成器`,
+    `${providerId} 未配置 API Key：请到供应商配置页填写 Key 并在用途路由中选中`,
     { providerId },
   );
 }
