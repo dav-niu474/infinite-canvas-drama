@@ -332,7 +332,7 @@ queued ──领取执行──▶ running ──适配器成功──▶ succee
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/provider-templates` | 预置模板 16 个（聚合/Anthropic/Gemini/Seedance/MiniMax/Kling/Vidu/Wan/PixVerse/Runway/ElevenLabs 等）：默认 baseUrl、模型清单、示意单价、拿 Key 入口 |
+| GET | `/api/provider-templates` | 预置模板 18 个（聚合/Anthropic/Gemini/Seedance/MiniMax/Kling/Vidu/Wan/PixVerse/Runway/ElevenLabs 等）：默认 baseUrl、模型清单、示意单价、拿 Key 入口 |
 | GET/POST | `/api/provider-instances` | 实例列表（脱敏 hasKey，含内置 mock）/ 从模板建实例 `{templateId,name?,channel?,group?,apiKey?,baseUrl?,model?,purposes?,enabled?,concurrency?,ratePerMinute?,unitPriceOverride?}` |
 | GET/PUT/DELETE | `/api/provider-instances/{id}` | 详情/更新（apiKey 空=保留，clearKey=true 清除）/删除（路由引用同步清理） |
 | POST | `/api/provider-instances/{id}/test` | 连通性测试：真实最小请求验 Key（models 模式拉清单不花钱；generate 模式最小生成可能小额费用，`skipGenerate:true` 只验清单；Mock 跳过）。结果写回 lastTest |

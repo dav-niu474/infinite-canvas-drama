@@ -29,9 +29,16 @@ export function buildOpenAITextRequest(input: GenerateInput, config: AdapterConf
           ...refs.map((url) => ({ type: "image_url", image_url: { url } })),
         ]
       : input.prompt;
+  const maxTokens =
+    (input.params?.max_tokens as number | undefined) ??
+    (input.params?.maxTokens as number | undefined) ??
+    4096;
   const body = {
-    ...passthroughParams(input.params, ["system", "systemPrompt", "model", "messages"]),
+    ...passthroughParams(input.params, ["system", "systemPrompt", "model", "messages", "maxTokens"]),
     model,
+    // 推理型模型（如 SenseNova 6.9 Flash）会先消耗 reasoning token；
+    // 给足默认上限，避免 max_tokens 太小导致 content 为空。
+    max_tokens: maxTokens,
     messages: [
       ...(system ? [{ role: "system", content: system }] : []),
       { role: "user", content: userContent },
@@ -50,15 +57,28 @@ export function buildOpenAITextRequest(input: GenerateInput, config: AdapterConf
 }
 
 export function parseOpenAITextResponse(json: Record<string, unknown>, fallbackModel: string): GenerateOutput {
-  const choices = json.choices as { message?: { content?: unknown } }[] | undefined;
-  const content = choices?.[0]?.message?.content;
-  const text =
+  const choices = json.choices as
+    | { message?: { content?: unknown; reasoning?: unknown; reasoning_content?: unknown } }[]
+    | undefined;
+  const message = choices?.[0]?.message;
+  const content = message?.content;
+  const contentText =
     typeof content === "string"
       ? content
       : Array.isArray(content)
         ? content
             .map((p) => (p as { text?: string })?.text ?? "")
             .join("")
+        : "";
+  // SenseNova / DeepSeek 等推理模型可能把文本放在 reasoning(_content)，
+  // 且 max_tokens 被思考过程吃完时 content 为空；此时回退取 reasoning，避免误报无内容。
+  const reasoning = message?.reasoning_content ?? message?.reasoning;
+  const text = contentText.trim()
+    ? contentText
+    : typeof reasoning === "string"
+      ? reasoning
+      : Array.isArray(reasoning)
+        ? reasoning.map((p) => (p as { text?: string })?.text ?? "").join("")
         : "";
   if (!text) {
     throw new ProviderError("unknown", "OpenAI 兼容接口未返回文本内容", {
