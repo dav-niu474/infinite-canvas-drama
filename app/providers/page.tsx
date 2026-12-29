@@ -1,13 +1,13 @@
 "use client";
 /**
- * 供应商配置中心页：模板建实例（渠道/分组/Key/用途/调用脚本五层）、
- * Key 服务端存不回显、连通性测试、模型清单、用途路由+备用切换、用量看板、提示词模板。
- * 视觉与画布同款深空灰暖金：衬线标题、字标卡片、状态灯、路由链可视化。
+ * 供应商配置中心：一个供应商配置一次（选供应商 → 填 baseURL+Key → 测试连通 →
+ * 拉模型归类勾选 → 每用途设默认模型），用途路由选「供应商 + 模型」。
+ * Key 只存服务端不回显；测试连通真实请求 /models，显示成败/耗时/模型数/失败原因。
  */
 import { useCallback, useEffect, useState } from "react";
 import {
-  api, type ProviderInstance, type ProviderTemplate, type Purpose,
-  type AuthUser, type RoutingConfig, type UsageReport, type PromptTemplateInfo, type EngineInfo,
+  api, type ProviderInstance, type ProviderModel, type ProviderTemplate, type Purpose,
+  type AuthUser, type RoutingConfig, type TestResult, type UsageReport, type PromptTemplateInfo, type EngineInfo,
 } from "@/lib/api-client";
 
 const PURPOSE_LABEL: Record<Purpose, string> = {
@@ -16,7 +16,6 @@ const PURPOSE_LABEL: Record<Purpose, string> = {
 const PURPOSE_SHORT: Record<Purpose, string> = { text: "文本", image: "生图", video: "视频", voice: "配音" };
 const PURPOSES: Purpose[] = ["text", "image", "video", "voice"];
 
-/** 字标：取名称首字（中文）或首字母组合 */
 function monogram(name: string): string {
   const clean = name.replace(/[（(].*$/, "").trim();
   const latin = clean.match(/[A-Za-z]+/g);
@@ -24,6 +23,62 @@ function monogram(name: string): string {
     return latin.map((w) => w[0]).join("").slice(0, 2).toUpperCase();
   }
   return clean.slice(0, 2) || "供";
+}
+
+const testLine = (r: TestResult) =>
+  `${r.ok ? "✓ 成功" : "✗ 失败"} · ${r.latencyMs}ms${r.modelCount !== undefined ? ` · 可用模型 ${r.modelCount} 个` : ""} · ${r.message}`;
+
+/** 模型勾选清单：按用途分组，勾选启用，每用途可选默认模型 */
+function ModelChecklist({ models, defaultModels, onChange }: {
+  models: ProviderModel[];
+  defaultModels: Partial<Record<Purpose, string>>;
+  onChange: (models: ProviderModel[], defaults: Partial<Record<Purpose, string>>) => void;
+}) {
+  const toggle = (id: string, enabled: boolean) => {
+    const next = models.map((m) => (m.id === id ? { ...m, enabled } : m));
+    const defaults = { ...defaultModels };
+    for (const p of PURPOSES) {
+      if (!next.some((m) => m.enabled && m.purposes.includes(p) && m.id === defaults[p])) {
+        defaults[p] = next.find((m) => m.enabled && m.purposes.includes(p))?.id;
+      }
+    }
+    onChange(next, defaults);
+  };
+  return (
+    <div className="prov-model-groups">
+      {PURPOSES.map((purpose) => {
+        const group = models.filter((m) => m.purposes.includes(purpose));
+        if (!group.length) return null;
+        return (
+          <div key={purpose} className="prov-model-group">
+            <div className="prov-model-group-head">
+              <strong>{PURPOSE_SHORT[purpose]}模型</strong>
+              <span>{group.filter((m) => m.enabled).length}/{group.length} 已启用</span>
+              <label className="prov-default-pick">
+                <span>默认</span>
+                <select value={defaultModels[purpose] ?? ""}
+                  onChange={(e) => onChange(models, { ...defaultModels, [purpose]: e.target.value })}>
+                  {group.filter((m) => m.enabled).map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="prov-model-list">
+              {group.map((m) => (
+                <label key={`${purpose}-${m.id}`} className={`prov-model-item${m.enabled ? " on" : ""}`}>
+                  <input type="checkbox" checked={m.enabled} onChange={(e) => toggle(m.id, e.target.checked)} />
+                  <span className="prov-model-id">{m.id}</span>
+                  {defaultModels[purpose] === m.id && m.enabled && <span className="tag">默认</span>}
+                  {m.unitPrice !== undefined && <span className="muted">{m.unitPrice}{m.unit}</span>}
+                  {m.source === "template" && <span className="muted">模板已知</span>}
+                </label>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+      {models.length === 0 && <p className="muted">暂无模型：填 Key 后点「测试连通」拉取，或保存后在卡片上「拉取模型」。</p>}
+    </div>
+  );
 }
 
 export default function ProvidersPage() {
@@ -36,9 +91,12 @@ export default function ProvidersPage() {
   const [engine, setEngine] = useState<EngineInfo | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [form, setForm] = useState({ templateId: "openai-compat", name: "", group: "default", apiKey: "", baseUrl: "", model: "" });
+  const [form, setForm] = useState({ templateId: "sensenova", name: "", group: "default", apiKey: "", baseUrl: "" });
+  const [draftModels, setDraftModels] = useState<ProviderModel[]>([]);
+  const [draftDefaults, setDraftDefaults] = useState<Partial<Record<Purpose, string>>>({});
+  const [draftTest, setDraftTest] = useState<TestResult | null>(null);
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
-  const [testResults, setTestResults] = useState<Record<string, string>>({});
+  const [testResults, setTestResults] = useState<Record<string, TestResult>>({});
   const [promptDraft, setPromptDraft] = useState<Record<string, string>>({});
 
   const refresh = useCallback(async () => {
@@ -65,17 +123,24 @@ export default function ProvidersPage() {
   };
 
   const tpl = templates.find((t) => t.id === form.templateId);
-  const modelCountOf = (inst: ProviderInstance) =>
-    templates.find((t) => t.id === inst.templateId)?.models.length ?? 0;
   const readyCount = instances.filter((i) => i.enabled && i.hasKey).length;
+  const enabledModelCount = instances.reduce((s, i) => s + i.models.filter((m) => m.enabled).length, 0);
+
+  const pickTemplate = (templateId: string) => {
+    const t = templates.find((x) => x.id === templateId);
+    setForm({ ...form, templateId, baseUrl: t?.defaultBaseUrl ?? "", name: t?.name ?? "" });
+    setDraftModels((t?.models ?? []).map((m) => ({ ...m, enabled: true, source: "template" as const })));
+    setDraftDefaults(Object.fromEntries(PURPOSES
+      .map((p) => [p, t?.models.find((m) => m.purposes.includes(p))?.id])
+      .filter(([, v]) => v)));
+    setDraftTest(null);
+  };
+  useEffect(() => { if (templates.length && !form.baseUrl) pickTemplate(form.templateId); }, [templates]); // eslint-disable-line
 
   const sectionHead = (no: string, title: string, sub: string) => (
     <div className="prov-section-head">
       <span className="prov-no">{no}</span>
-      <div>
-        <h2>{title}</h2>
-        <p>{sub}</p>
-      </div>
+      <div><h2>{title}</h2><p>{sub}</p></div>
     </div>
   );
 
@@ -83,7 +148,7 @@ export default function ProvidersPage() {
     <div className="shell">
       <div className="topbar">
         <div className="brand">供应商<em>配置中心</em></div>
-        <div className="sub">渠道 / 分组 / Key / 用途 / 调用脚本 · Key 只存服务端不回显</div>
+        <div className="sub">一个供应商配置一次 · Key 只存服务端不回显</div>
         <div className="spacer" />
         <a href="/"><button>← 回画布</button></a>
         {me && (
@@ -99,189 +164,240 @@ export default function ProvidersPage() {
           <div>
             <div className="prov-eyebrow">PROVIDER CENTER</div>
             <h1>模型供应商</h1>
-            <p>四条用途链各选主备供应商，生成时按路由真实调用；未配 Key 明确报错，不静默降档。</p>
+            <p>一家供应商只填一次 baseURL 与 Key，模型自动拉取归类；勾选要用的、为每种用途设默认，路由再选供应商+模型。</p>
           </div>
           <div className="prov-hero-stats">
-            <div><b>{instances.length}</b><span>已配置实例</span></div>
+            <div><b>{instances.length}</b><span>已配置供应商</span></div>
             <div><b>{readyCount}</b><span>可用（启用+有 Key）</span></div>
-            <div><b>{templates.length}</b><span>供应商模板</span></div>
+            <div><b>{enabledModelCount}</b><span>已启用模型</span></div>
             <div><b>{usage ? `¥${usage.total.costActual.toFixed(2)}` : "—"}</b><span>累计实际用量</span></div>
           </div>
         </header>
 
         {notice && <p className="prov-notice">{notice}</p>}
 
-        {sectionHead("01", "新建供应商实例", "从模板接入一家供应商，填 Key 即完成五层配置")}
+        {sectionHead("01", "新建供应商", "选供应商 → 填 Key → 测试连通拉模型 → 勾选启用 → 保存")}
         <section className="prov-panel">
           <div className="prov-form-grid">
             <label className="prov-field">
-              <span>供应商模板</span>
-              <select value={form.templateId} onChange={(e) => {
-                const t = templates.find((x) => x.id === e.target.value);
-                setForm({ ...form, templateId: e.target.value, baseUrl: t?.defaultBaseUrl ?? "", model: t?.models[0]?.id ?? "", name: t?.name ?? "" });
-              }}>
-                {templates.map((t) => <option key={t.id} value={t.id}>{t.name}（{t.purposes.join("/")}）</option>)}
+              <span>供应商</span>
+              <select value={form.templateId} onChange={(e) => pickTemplate(e.target.value)}>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}（{t.purposes.map((p) => PURPOSE_SHORT[p]).join("/")}）
+                  </option>
+                ))}
               </select>
             </label>
             <label className="prov-field">
-              <span>实例名</span>
-              <input placeholder="如 聚合A-主" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <span>名称</span>
+              <input placeholder="如 SenseNova 主账号" value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </label>
             <label className="prov-field">
-              <span>分组</span>
-              <input placeholder="default" value={form.group} onChange={(e) => setForm({ ...form, group: e.target.value })} />
+              <span>接口地址 baseURL</span>
+              <input placeholder="https://…" value={form.baseUrl}
+                onChange={(e) => { setForm({ ...form, baseUrl: e.target.value }); setDraftTest(null); }} />
             </label>
             <label className="prov-field">
               <span>API Key · 服务端保存不回显</span>
-              <input placeholder="粘贴 Key" type="password" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} />
-            </label>
-            <label className="prov-field">
-              <span>接口地址 baseUrl</span>
-              <input placeholder="https://…" value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} />
-            </label>
-            <label className="prov-field">
-              <span>默认模型</span>
-              <input placeholder="模型 id" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} />
+              <input placeholder="粘贴 Key（一个 Key 供全部用途）" type="password" value={form.apiKey}
+                onChange={(e) => { setForm({ ...form, apiKey: e.target.value }); setDraftTest(null); }} />
             </label>
           </div>
           {tpl && (
             <div className="prov-tpl-note">
               <span className="prov-monogram sm">{monogram(tpl.name)}</span>
               <div>
-                <div>
-                  {tpl.keyHint}
-                  {tpl.keyUrl && <> · <a href={tpl.keyUrl} target="_blank" rel="noreferrer" className="gold">去拿 Key ↗</a></>}
-                  {tpl.note && <> · {tpl.note}</>}
-                </div>
-                <div className="prov-models">
-                  {tpl.models.map((m) => (
-                    <span key={m.id} className="tag plain">{m.id}{m.unitPrice !== undefined ? ` · ${m.unitPrice}${m.unit}` : ""}</span>
-                  ))}
-                </div>
+                {tpl.keyHint}
+                {tpl.keyUrl && <> · <a href={tpl.keyUrl} target="_blank" rel="noreferrer" className="gold">去拿 Key ↗</a></>}
+                {tpl.note && <> · {tpl.note}</>}
               </div>
             </div>
           )}
           <div className="prov-actions">
-            <button className="primary" disabled={!!busy} onClick={() => void run("新建实例", async () => {
+            <button disabled={!!busy || !form.apiKey} onClick={() => void run("测试连通", async () => {
+              const r = await api.testDraftConnection({
+                templateId: form.templateId, baseUrl: form.baseUrl || undefined, apiKey: form.apiKey,
+              });
+              setDraftTest(r);
+              if (r.ok && r.models?.length) {
+                setDraftModels(r.models);
+                setDraftDefaults(Object.fromEntries(PURPOSES
+                  .map((p) => [p, r.models!.find((m) => m.enabled && m.purposes.includes(p))?.id])
+                  .filter(([, v]) => v)));
+              }
+              return testLine(r);
+            })}>{busy === "测试连通" ? "测试中…" : "测试连通"}</button>
+            <button className="primary" disabled={!!busy} onClick={() => void run("保存供应商", async () => {
               const inst = await api.createProviderInstance({
                 templateId: form.templateId, name: form.name || undefined, group: form.group,
-                apiKey: form.apiKey || undefined, baseUrl: form.baseUrl || undefined, model: form.model || undefined,
+                apiKey: form.apiKey || undefined, baseUrl: form.baseUrl || undefined,
+                models: draftModels, defaultModels: draftDefaults,
               });
-              setForm({ ...form, apiKey: "" });
-              return `实例 ${inst.name} 已创建（Key ${inst.hasKey ? "已保存" : "未填"}）。下一步：测试连接，再到用途路由选中它。`;
-            })}>新建实例</button>
+              setForm({ ...form, apiKey: "" }); setDraftTest(null);
+              const n = inst.models.filter((m) => m.enabled).length;
+              return `供应商 ${inst.name} 已保存（Key ${inst.hasKey ? "已保存" : "未填"}，启用模型 ${n} 个，覆盖 ${inst.purposes.map((p) => PURPOSE_SHORT[p]).join("/")}）。下一步到用途路由选供应商+模型。`;
+            })}>保存供应商</button>
           </div>
+          {draftTest && (
+            <div className={`prov-test-result ${draftTest.ok ? "ok" : "err"}`}>{testLine(draftTest)}</div>
+          )}
+          <ModelChecklist models={draftModels} defaultModels={draftDefaults}
+            onChange={(m, d) => { setDraftModels(m); setDraftDefaults(d); }} />
         </section>
 
-        {sectionHead("02", "已配置实例", "状态灯：绿=可用 · 黄=缺 Key · 灰=已禁用")}
+        {sectionHead("02", "已配置供应商", "状态灯：绿=可用 · 黄=缺 Key · 灰=已禁用；卡片内勾选模型、设默认、测试连通")}
         <div className="prov-grid">
           {instances.map((inst) => {
             const ready = inst.enabled && inst.hasKey;
             const lamp = !inst.enabled ? "off" : ready ? "ok" : "warn";
+            const result = testResults[inst.id];
             return (
               <article key={inst.id} className={`prov-card${inst.enabled ? "" : " disabled"}`}>
                 <div className="prov-card-head">
                   <span className="prov-monogram">{monogram(inst.name)}</span>
                   <div className="prov-card-title">
                     <strong>{inst.name}</strong>
-                    <span>{inst.channel || inst.templateId} · 分组 {inst.group}</span>
+                    <span>{inst.baseUrl || inst.templateId}</span>
                   </div>
                   <span className={`prov-lamp ${lamp}`} title={lamp === "ok" ? "可用" : lamp === "warn" ? "缺 Key" : "已禁用"} />
                 </div>
                 <div className="prov-tags">
                   {inst.purposes.map((p) => <span key={p} className="tag">{PURPOSE_SHORT[p]}</span>)}
-                  <span className="tag plain">{modelCountOf(inst)} 个模型</span>
+                  <span className="tag plain">启用模型 {inst.models.filter((m) => m.enabled).length}/{inst.models.length}</span>
                   <span className="tag plain">并发 {inst.concurrency}{inst.ratePerMinute ? ` · ${inst.ratePerMinute}/分` : ""}</span>
                 </div>
                 <dl className="prov-meta">
-                  <div><dt>默认模型</dt><dd>{inst.model || "—"}</dd></div>
-                  <div><dt>Key</dt><dd className={inst.hasKey ? "ok" : "warn"}>
-                    {inst.hasKey ? "已配置（服务端）" : "未配置"}</dd></div>
-                  <div><dt>调用脚本</dt><dd>{inst.script}</dd></div>
+                  {PURPOSES.filter((p) => inst.defaultModels[p]).map((p) => (
+                    <div key={p}><dt>{PURPOSE_SHORT[p]}默认</dt><dd>{inst.defaultModels[p]}</dd></div>
+                  ))}
+                  <div><dt>Key</dt><dd className={inst.hasKey ? "ok" : "warn"}>{inst.hasKey ? "已配置（服务端）" : "未配置"}</dd></div>
+                  {inst.lastModelsSyncAt && (
+                    <div><dt>模型同步</dt><dd>{new Date(inst.lastModelsSyncAt).toLocaleString()}</dd></div>
+                  )}
                   {inst.lastTest && (
-                    <div><dt>上次测试</dt><dd>{inst.lastTest.ok ? "✓" : "✗"} {inst.lastTest.message}</dd></div>
+                    <div><dt>上次测试</dt><dd>{inst.lastTest.ok ? "✓" : "✗"} {inst.lastTest.latencyMs ?? "—"}ms
+                      {inst.lastTest.modelCount !== undefined ? ` · 模型 ${inst.lastTest.modelCount}` : ""}</dd></div>
                   )}
                 </dl>
-                {testResults[inst.id] && <div className="prov-test-result">{testResults[inst.id]}</div>}
-                <>
-                    <div className="prov-key-row">
-                      <input placeholder="更新 Key（留空保留现有）" type="password"
-                        value={keyDrafts[inst.id] ?? ""} onChange={(e) => setKeyDrafts({ ...keyDrafts, [inst.id]: e.target.value })} />
-                      <button disabled={!!busy || !keyDrafts[inst.id]} onClick={() => void run("保存 Key", async () => {
-                        await api.updateProviderInstance(inst.id, { templateId: inst.templateId, apiKey: keyDrafts[inst.id] });
-                        setKeyDrafts({ ...keyDrafts, [inst.id]: "" });
-                        return `${inst.name} Key 已更新到服务端`;
-                      })}>保存</button>
-                      <button className="ghost" disabled={!!busy} onClick={() => void run("清除 Key", async () => {
-                        await api.updateProviderInstance(inst.id, { templateId: inst.templateId, clearKey: true });
-                        return `${inst.name} Key 已清除`;
-                      })}>清除</button>
-                    </div>
-                    <div className="prov-card-actions">
-                      <button disabled={!!busy} onClick={() => void run("测试连接", async () => {
-                        const r = await api.testProviderInstance(inst.id);
-                        setTestResults({ ...testResults, [inst.id]: `${r.ok ? "✓" : "✗"} ${r.message}（${r.latencyMs}ms）` });
-                        return `测试 ${inst.name}：${r.message}`;
-                      })}>测试连接</button>
-                      <button disabled={!!busy} onClick={() => void run("拉取模型", async () => {
-                        const r = await api.listInstanceModels(inst.id);
-                        return `${inst.name} 模型清单 ${r.models.length} 个：${r.models.slice(0, 12).join("、")}`;
-                      })}>模型清单</button>
-                      <button disabled={!!busy} onClick={() => void run(inst.enabled ? "禁用" : "启用", async () => {
-                        await api.updateProviderInstance(inst.id, { templateId: inst.templateId, enabled: !inst.enabled });
-                        return `${inst.name} 已${inst.enabled ? "禁用" : "启用"}`;
-                      })}>{inst.enabled ? "禁用" : "启用"}</button>
-                      <button className="danger ghost" disabled={!!busy} onClick={() => void run("删除实例", async () => {
-                        await api.deleteProviderInstance(inst.id);
-                        return `实例 ${inst.name} 已删除（含服务端 Key，路由引用已清理）`;
-                      })}>删除</button>
-                    </div>
-                </>
+                {result && <div className={`prov-test-result ${result.ok ? "ok" : "err"}`}>{testLine(result)}</div>}
+                <details className="prov-models-details">
+                  <summary>模型清单 · 勾选启用 / 设默认</summary>
+                  <ModelChecklist models={inst.models} defaultModels={inst.defaultModels}
+                    onChange={(models, defaultModels) => void run("保存模型选择", async () => {
+                      await api.updateProviderInstance(inst.id, { templateId: inst.templateId, models, defaultModels });
+                      return `${inst.name} 模型选择已保存（启用 ${models.filter((m) => m.enabled).length} 个）`;
+                    })} />
+                </details>
+                <div className="prov-key-row">
+                  <input placeholder="更新 Key（留空保留现有）" type="password"
+                    value={keyDrafts[inst.id] ?? ""} onChange={(e) => setKeyDrafts({ ...keyDrafts, [inst.id]: e.target.value })} />
+                  <button disabled={!!busy || !keyDrafts[inst.id]} onClick={() => void run("保存 Key", async () => {
+                    await api.updateProviderInstance(inst.id, { templateId: inst.templateId, apiKey: keyDrafts[inst.id] });
+                    setKeyDrafts({ ...keyDrafts, [inst.id]: "" });
+                    return `${inst.name} Key 已更新到服务端`;
+                  })}>保存</button>
+                  <button className="ghost" disabled={!!busy} onClick={() => void run("清除 Key", async () => {
+                    await api.updateProviderInstance(inst.id, { templateId: inst.templateId, clearKey: true });
+                    return `${inst.name} Key 已清除`;
+                  })}>清除</button>
+                </div>
+                <div className="prov-card-actions">
+                  <button disabled={!!busy} onClick={() => void run("测试连通", async () => {
+                    const r = await api.testProviderInstance(inst.id);
+                    setTestResults((prev) => ({ ...prev, [inst.id]: r }));
+                    return `${inst.name}：${testLine(r)}`;
+                  })}>{busy === "测试连通" ? "测试中…" : "测试连通"}</button>
+                  <button disabled={!!busy} onClick={() => void run("拉取模型", async () => {
+                    const r = await api.syncInstanceModels(inst.id);
+                    return `${inst.name} 模型已拉取归类：共 ${r.models.length} 个，启用 ${r.models.filter((m) => m.enabled).length} 个`;
+                  })}>拉取模型</button>
+                  <button disabled={!!busy} onClick={() => void run(inst.enabled ? "禁用" : "启用", async () => {
+                    await api.updateProviderInstance(inst.id, { templateId: inst.templateId, enabled: !inst.enabled });
+                    return `${inst.name} 已${inst.enabled ? "禁用" : "启用"}`;
+                  })}>{inst.enabled ? "禁用" : "启用"}</button>
+                  <button className="danger ghost" disabled={!!busy} onClick={() => void run("删除供应商", async () => {
+                    await api.deleteProviderInstance(inst.id);
+                    return `供应商 ${inst.name} 已删除（含服务端 Key，路由引用已清理）`;
+                  })}>删除</button>
+                </div>
               </article>
             );
           })}
-          {instances.length === 0 && <p className="muted">暂无实例，先在上方从模板新建。</p>}
+          {instances.length === 0 && <p className="muted">暂无供应商，先在上方配置一家。</p>}
         </div>
 
-        {sectionHead("03", "用途路由", "每条用途链：主供应商 → 备用切换。审核/鉴权/缺 Key 永不切换，切换入账不静默降档")}
+        {sectionHead("03", "用途路由", "每种用途选「供应商 + 模型」：主 → 备。审核/鉴权/缺 Key 永不切换，切换入账不静默降档")}
         <section className="prov-panel">
           {routing && PURPOSES.map((purpose) => {
+            const candidates = instances.filter((i) => i.models.some((m) => m.enabled && m.purposes.includes(purpose)));
             const route = routing[purpose];
-            const candidates = instances.filter((i) => i.purposes.includes(purpose));
             const primary = instances.find((i) => i.id === route.primaryInstanceId);
-            const fallback = instances.find((i) => i.id === route.fallbackInstanceIds[0]);
+            const fallback = route.fallbacks[0];
+            const fallbackInst = instances.find((i) => i.id === fallback?.instanceId);
+            const modelOptions = (inst?: ProviderInstance) =>
+              (inst?.models ?? []).filter((m) => m.enabled && m.purposes.includes(purpose));
+            const targetValue = (instanceId?: string | null, model?: string) =>
+              instanceId ? `${instanceId}::${model ?? ""}` : "";
+            const parseTarget = (v: string) => {
+              const [instanceId, model] = v.split("::");
+              return { instanceId, model: model || undefined };
+            };
             return (
               <div key={purpose} className="prov-route">
                 <div className="prov-route-purpose">
                   <span className="prov-route-glyph">{PURPOSE_SHORT[purpose]}</span>
                   <div>
                     <strong>{PURPOSE_LABEL[purpose]}</strong>
-                    <span>{primary ? `主：${primary.name}` : "未配置主供应商"}{fallback ? ` · 备：${fallback.name}` : ""}</span>
+                    <span>{primary ? `主：${primary.name} · ${route.model ?? primary.defaultModels[purpose] ?? ""}` : "未配置"}
+                      {fallbackInst ? ` · 备：${fallbackInst.name} · ${fallback?.model ?? fallbackInst.defaultModels[purpose] ?? ""}` : ""}</span>
                   </div>
                 </div>
                 <div className="prov-route-chain" aria-hidden>
                   <span className={`prov-chain-node${primary ? " on" : ""}`}>{primary ? monogram(primary.name) : "—"}</span>
                   <span className="prov-chain-arrow">→</span>
-                  <span className={`prov-chain-node${fallback ? " on" : ""}`}>{fallback ? monogram(fallback.name) : "无备"}</span>
+                  <span className={`prov-chain-node${fallbackInst ? " on" : ""}`}>{fallbackInst ? monogram(fallbackInst.name) : "无备"}</span>
                 </div>
                 <label className="prov-field">
-                  <span>主供应商</span>
-                  <select value={route.primaryInstanceId ?? ""} onChange={(e) => void run("保存路由", async () => {
-                    await api.setRouting({ [purpose]: { primaryInstanceId: e.target.value || null } });
-                    return `${PURPOSE_LABEL[purpose]} 主供应商已更新`;
-                  })}>
+                  <span>主供应商 + 模型</span>
+                  <select value={targetValue(route.primaryInstanceId, route.model ?? primary?.defaultModels[purpose])}
+                    onChange={(e) => void run("保存路由", async () => {
+                      if (!e.target.value) {
+                        await api.setRouting({ [purpose]: { primaryInstanceId: null } });
+                      } else {
+                        const t = parseTarget(e.target.value);
+                        await api.setRouting({ [purpose]: { primaryInstanceId: t.instanceId, model: t.model } });
+                      }
+                      return `${PURPOSE_LABEL[purpose]} 主供应商+模型已更新`;
+                    })}>
                     <option value="">（未配置，执行报错）</option>
-                    {candidates.map((i) => <option key={i.id} value={i.id}>{i.name}{!i.hasKey ? "（无 Key）" : ""}</option>)}
+                    {candidates.map((i) => (
+                      <optgroup key={i.id} label={`${i.name}${!i.hasKey ? "（无 Key）" : ""}`}>
+                        {modelOptions(i).map((m) => (
+                          <option key={m.id} value={`${i.id}::${m.id}`}>{i.name} · {m.id}</option>
+                        ))}
+                      </optgroup>
+                    ))}
                   </select>
                 </label>
                 <label className="prov-field">
-                  <span>备用供应商</span>
-                  <select value={route.fallbackInstanceIds[0] ?? ""} onChange={(e) => void run("保存路由", async () => {
-                    await api.setRouting({ [purpose]: { fallbackInstanceIds: e.target.value ? [e.target.value] : [] } });
-                    return `${PURPOSE_LABEL[purpose]} 备用供应商已更新`;
-                  })}>
+                  <span>备用供应商 + 模型</span>
+                  <select value={targetValue(fallback?.instanceId, fallback?.model ?? fallbackInst?.defaultModels[purpose])}
+                    onChange={(e) => void run("保存路由", async () => {
+                      await api.setRouting({
+                        [purpose]: { fallbacks: e.target.value ? [parseTarget(e.target.value)] : [] },
+                      });
+                      return `${PURPOSE_LABEL[purpose]} 备用供应商+模型已更新`;
+                    })}>
                     <option value="">无备用</option>
-                    {candidates.filter((i) => i.id !== route.primaryInstanceId).map((i) => <option key={i.id} value={i.id}>备用：{i.name}</option>)}
+                    {candidates.filter((i) => i.id !== route.primaryInstanceId).map((i) => (
+                      <optgroup key={i.id} label={i.name}>
+                        {modelOptions(i).map((m) => (
+                          <option key={m.id} value={`${i.id}::${m.id}`}>备：{i.name} · {m.id}</option>
+                        ))}
+                      </optgroup>
+                    ))}
                   </select>
                 </label>
                 <label className="prov-field">

@@ -73,16 +73,18 @@ export async function installFakeProvider(): Promise<string> {
   await updateDb((db) => {
     db.providerInstances = db.providerInstances.filter((i) => i.id !== FAKE_PROVIDER_ID);
     db.providerInstances.push({
-      id: FAKE_PROVIDER_ID, templateId: "openai-compat", adapterId: FAKE_PROVIDER_ID,
+      id: FAKE_PROVIDER_ID, templateId: "openai", adapterId: FAKE_PROVIDER_ID,
       name: "测试假供应商", channel: "test", group: "test", apiKey: "test-key",
       purposes: ["text", "image", "video", "voice"], script: "test:fake",
+      models: [{ id: "test-fake-v1", purposes: ["text", "image", "video", "voice"], enabled: true, source: "manual" }],
+      defaultModels: { text: "test-fake-v1", image: "test-fake-v1", video: "test-fake-v1", voice: "test-fake-v1" },
       enabled: true, model: "test-fake-v1", concurrency: 8, ratePerMinute: 0,
       createdAt: now, updatedAt: now,
     });
     for (const purpose of ["text", "image", "video", "voice"] as const) {
       db.routing[purpose] = {
-        purpose, primaryInstanceId: FAKE_PROVIDER_ID,
-        fallbackInstanceIds: [], fallbackPolicy: "never",
+        purpose, primaryInstanceId: FAKE_PROVIDER_ID, model: "test-fake-v1",
+        fallbacks: [], fallbackInstanceIds: [], fallbackPolicy: "never",
       };
     }
   });

@@ -82,7 +82,8 @@ describe("新供应商适配器请求构造", () => {
     for (const id of ["kling", "vidu", "wan", "pixverse", "runway", "elevenlabs"]) {
       expect(getAdapter(id).id).toBe(id);
     }
-    expect(PROVIDER_TEMPLATES.length).toBeGreaterThanOrEqual(16);
+    expect(PROVIDER_TEMPLATES.length).toBeGreaterThanOrEqual(12);
+    expect(new Set(PROVIDER_TEMPLATES.map((t) => t.id)).size).toBe(PROVIDER_TEMPLATES.length);
     expect(PROVIDER_TEMPLATES.some((t) => t.id === "mock" || t.adapterId === "mock")).toBe(false);
   });
   it("异步视频适配器 mock fetch 提交+轮询取 URL", async () => {
@@ -110,7 +111,7 @@ describe("供应商配置中心", () => {
     expect(templates.some((t: any) => t.id === "seedance")).toBe(true);
 
     const inst = await createInstance({
-      templateId: "openai-compat", name: "聚合A", group: "main",
+      templateId: "openai", name: "聚合A", group: "main",
       apiKey: "sk-secret-123", baseUrl: "https://gw.example.com/v1", model: "gpt-4o-mini",
     });
     expect(inst.hasKey).toBe(true);
@@ -124,7 +125,7 @@ describe("供应商配置中心", () => {
     expect(updated.hasKey).toBe(true); // 未传 Key 保留
 
     await expect(setRouting({ video: { primaryInstanceId: inst.id } }))
-      .rejects.toThrow(/不支持用途/);
+      .rejects.toThrow(/没有启用的video模型/);
     const routing = await setRouting({
       text: { primaryInstanceId: inst.id, fallbackInstanceIds: [FAKE_PROVIDER_ID], fallbackPolicy: "on_retryable" },
     });
@@ -149,7 +150,8 @@ describe("供应商配置中心", () => {
     };
     const r = await testInstance(inst.id, { fetchFn: fetchFn as never });
     expect(r.ok).toBe(true);
-    expect(r.models).toContain("claude-sonnet-4-5");
+    expect(r.models?.map((m) => m.id)).toContain("claude-sonnet-4-5");
+    expect(r.modelCount).toBeGreaterThanOrEqual(1);
     const noKey = await createInstance({ templateId: "anthropic", name: "无Key" });
     const failed = await testInstance(noKey.id);
     expect(failed.ok).toBe(false);
@@ -182,7 +184,7 @@ describe("执行队列与路由执行", () => {
 
   it("主实例失败按策略切备用并记录用量（不静默）", async () => {
     const bad = await createInstance({
-      templateId: "openai-compat", name: "坏渠道", apiKey: "sk-bad",
+      templateId: "openai", name: "坏渠道", apiKey: "sk-bad",
       baseUrl: "http://127.0.0.1:9/v1", maxRetries: 0, timeoutMs: 1500,
     });
     await setRouting({
@@ -257,7 +259,7 @@ describe("阶段执行引擎", () => {
   it("真实文本路由（本地假网关）大纲拆解写回五件套", async () => {
     // 用 updateDb 注入一个指向不可达地址的实例会失败；这里验证失败明确报错不落脏数据
     const inst = await createInstance({
-      templateId: "openai-compat", name: "假网关", apiKey: "sk-x",
+      templateId: "openai", name: "假网关", apiKey: "sk-x",
       baseUrl: "http://127.0.0.1:9/v1", maxRetries: 0, timeoutMs: 1200,
     });
     await setRouting({ text: { primaryInstanceId: inst.id, fallbackInstanceIds: [], fallbackPolicy: "never" } });

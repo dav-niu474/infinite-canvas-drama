@@ -7,7 +7,7 @@ export function unitPriceFor(inst: ProviderInstance, model: string): number {
   if (inst.unitPriceOverride !== undefined) return inst.unitPriceOverride;
   const tplPrice = templateUnitPrice(inst.templateId, model);
   if (tplPrice !== undefined) return tplPrice;
-  const purpose = inst.purposes[0];
+  const purpose = inst.models.find((m) => m.id === model)?.purposes[0] ?? inst.purposes[0];
   return purpose === "video" ? PRICES.videoPerSecond
     : purpose === "voice" ? PRICES.voicePerChar * 1000
     : purpose === "image" ? PRICES.imagePerImage

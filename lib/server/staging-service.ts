@@ -8,7 +8,7 @@ import { uid } from "../types";
 import { getAdapter } from "./adapters";
 import { recognizeSceneImage } from "./adapters/vision";
 import { badRequest, notFound } from "./http";
-import { allInstances, assertInstanceReady, resolveRoute } from "./provider-center";
+import { adapterIdForPurpose, allInstances, assertInstanceReady, modelForPurpose, resolveRoute } from "./provider-center";
 import { readDb, updateProject } from "./store";
 
 /**
@@ -104,9 +104,9 @@ export async function recognizeStaging(
   if (input.providerId) {
     const inst = allInstances(db).find((i) => i.id === input.providerId);
     if (inst) {
-      assertInstanceReady(inst);
-      adapterId = inst.adapterId;
-      config = { apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: input.model ?? inst.model };
+      assertInstanceReady(inst, "text");
+      adapterId = adapterIdForPurpose(inst, "text");
+      config = { apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: modelForPurpose(inst, "text", input.model) };
     } else {
       adapterId = input.providerId;
       const secret = db.providerSecrets[input.providerId];
@@ -114,9 +114,10 @@ export async function recognizeStaging(
     }
   } else {
     const resolved = resolveRoute(db, "text");
-    const inst = resolved.chain[0];
-    adapterId = inst.adapterId;
-    config = { apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: input.model ?? resolved.route.model ?? inst.model };
+    const target = resolved.targets[0];
+    const inst = target.instance;
+    adapterId = target.adapterId;
+    config = { apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: input.model ?? target.model };
   }
 
   const result = await recognizeSceneImage(getAdapter(adapterId), config, {

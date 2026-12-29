@@ -147,31 +147,44 @@ export type EpisodeWithNodes = Episode & { nodes: CanvasNode[] };
 
 /* ---------------- 供应商配置中心 / 执行引擎 ---------------- */
 export type Purpose = "text" | "image" | "video" | "voice";
+export interface ProviderModel {
+  id: string; label?: string; purposes: Purpose[]; enabled: boolean;
+  source: "remote" | "template" | "manual";
+  unitPrice?: number; unit?: string; note?: string;
+}
 export interface ProviderTemplate {
-  id: string; name: string; adapterId: string; channel: string; purposes: Purpose[];
+  id: string; name: string; adapterId: string;
+  adapters: Partial<Record<Purpose, string>>;
+  channel: string; purposes: Purpose[];
   defaultBaseUrl: string;
   models: { id: string; label?: string; purposes: Purpose[]; unitPrice?: number; unit?: string; note?: string }[];
-  keyUrl: string; keyHint: string; script: string; testMode: "models" | "generate" | "skip"; note?: string;
+  keyUrl: string; keyHint: string; script: string; testMode: "models" | "generate"; note?: string;
 }
 export interface ProviderInstance {
   id: string; templateId: string; adapterId: string; name: string; channel: string; group: string;
-  hasKey: boolean; baseUrl?: string; model?: string; purposes: Purpose[]; script: string;
+  hasKey: boolean; baseUrl?: string; model?: string;
+  models: ProviderModel[]; defaultModels: Partial<Record<Purpose, string>>;
+  purposes: Purpose[]; script: string;
   enabled: boolean; unitPriceOverride?: number; concurrency: number; ratePerMinute: number;
   timeoutMs?: number; maxRetries?: number; createdAt: string; updatedAt: string;
-  lastTest?: { at: string; ok: boolean; message: string; latencyMs?: number };
+  lastTest?: { at: string; ok: boolean; message: string; latencyMs?: number; modelCount?: number };
+  lastModelsSyncAt?: string;
 }
 export interface InstanceInput {
   id?: string; templateId: string; name?: string; channel?: string; group?: string;
-  apiKey?: string; clearKey?: boolean; baseUrl?: string; model?: string; purposes?: Purpose[];
-  script?: string; enabled?: boolean; unitPriceOverride?: number | null;
+  apiKey?: string; clearKey?: boolean; baseUrl?: string; model?: string;
+  models?: ProviderModel[]; defaultModels?: Partial<Record<Purpose, string>>;
+  purposes?: Purpose[]; script?: string; enabled?: boolean; unitPriceOverride?: number | null;
   concurrency?: number; ratePerMinute?: number; timeoutMs?: number; maxRetries?: number;
 }
+export interface RouteTarget { instanceId: string; model?: string }
 export interface PurposeRoute {
   purpose: Purpose; primaryInstanceId: string | null; model?: string;
-  fallbackInstanceIds: string[]; fallbackPolicy: "never" | "on_retryable" | "on_any_except_moderation_auth";
+  fallbacks: RouteTarget[]; fallbackInstanceIds: string[];
+  fallbackPolicy: "never" | "on_retryable" | "on_any_except_moderation_auth";
 }
 export type RoutingConfig = Record<Purpose, PurposeRoute>;
-export interface TestResult { instanceId: string; ok: boolean; mode: string; message: string; latencyMs: number; models?: string[] }
+export interface TestResult { instanceId: string; ok: boolean; mode: string; message: string; latencyMs: number; modelCount?: number; models?: ProviderModel[] }
 export interface UsageBucket { key: string; calls: number; succeeded: number; failed: number; costEstimate: number; costActual: number; inputTokens: number; outputTokens: number; characters: number }
 export interface UsageReport {
   total: UsageBucket; byInstance: UsageBucket[]; byModel: UsageBucket[];
@@ -357,7 +370,9 @@ export interface ApiClient {
   updateProviderInstance(id: string, input: Partial<InstanceInput>): Promise<ProviderInstance>;
   deleteProviderInstance(id: string): Promise<DeleteResult>;
   testProviderInstance(id: string, input?: { skipGenerate?: boolean }): Promise<TestResult>;
-  listInstanceModels(id: string): Promise<{ instanceId: string; models: string[]; templateModels: ProviderTemplate["models"] }>;
+  listInstanceModels(id: string): Promise<{ instanceId: string; models: ProviderModel[]; defaultModels: Partial<Record<Purpose, string>> }>;
+  syncInstanceModels(id: string): Promise<{ instanceId: string; models: ProviderModel[]; defaultModels: Partial<Record<Purpose, string>>; instance: ProviderInstance }>;
+  testDraftConnection(input: { templateId: string; baseUrl?: string; apiKey: string }): Promise<TestResult>;
   getRouting(): Promise<RoutingConfig>;
   setRouting(input: Partial<Record<Purpose, Partial<PurposeRoute>>>): Promise<RoutingConfig>;
   getUsage(filter?: { projectId?: string; instanceId?: string }): Promise<UsageReport>;
@@ -528,6 +543,8 @@ export function createApiClient(baseUrl = "", fetchFn: FetchFn = (...a) => fetch
     deleteProviderInstance: (id) => request("DELETE", `/api/provider-instances/${enc(id)}`),
     testProviderInstance: (id, input = {}) => request("POST", `/api/provider-instances/${enc(id)}/test`, input),
     listInstanceModels: (id) => request("GET", `/api/provider-instances/${enc(id)}/models`),
+    syncInstanceModels: (id) => request("POST", `/api/provider-instances/${enc(id)}/models`),
+    testDraftConnection: (input) => request("POST", "/api/provider-instances/test-draft", input),
     getRouting: () => request("GET", "/api/routing"),
     setRouting: (input) => request("PUT", "/api/routing", input),
     getUsage: (filter = {}) => {

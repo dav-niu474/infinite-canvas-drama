@@ -4,17 +4,17 @@ import { buildOpenAIImageRequest } from "@/lib/server/adapters/image";
 import { buildOpenAITextRequest } from "@/lib/server/adapters/text";
 
 describe("SenseNova 供应商模板", () => {
-  it("文本与生图模板齐全，指向官方 base 并复用 OpenAI 兼容适配器", () => {
-    const text = templateById("sensenova-text");
-    const image = templateById("sensenova-image");
-    expect(text?.defaultBaseUrl).toBe("https://token.sensenova.cn/v1");
-    expect(image?.defaultBaseUrl).toBe("https://token.sensenova.cn/v1");
-    expect(text?.adapterId).toBe("openai-text");
-    expect(image?.adapterId).toBe("openai-image");
-    expect(text?.models.map((m) => m.id)).toContain("sensenova-6.9-flash");
-    expect(image?.models.map((m) => m.id)).toContain("sensenova-u1.6-lite");
-    expect(templatesForPurpose("text")).toContain(text);
-    expect(templatesForPurpose("image")).toContain(image);
+  it("一个 SenseNova 模板同时供文本与生图，旧模板 id 别名兼容", () => {
+    const tpl = templateById("sensenova");
+    expect(tpl?.defaultBaseUrl).toBe("https://token.sensenova.cn/v1");
+    expect(tpl?.adapters).toEqual({ text: "openai-text", image: "openai-image" });
+    expect(tpl?.purposes).toEqual(["text", "image"]);
+    expect(tpl?.models.map((m) => m.id)).toContain("sensenova-6.9-flash");
+    expect(tpl?.models.map((m) => m.id)).toContain("sensenova-u1.6-lite");
+    expect(templateById("sensenova-text")).toBe(tpl);
+    expect(templateById("sensenova-image")).toBe(tpl);
+    expect(templatesForPurpose("text")).toContain(tpl);
+    expect(templatesForPurpose("image")).toContain(tpl);
   });
 
   it("文本请求打到 /chat/completions 且带 Bearer 鉴权", () => {

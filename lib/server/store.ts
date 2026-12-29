@@ -7,6 +7,7 @@ import type {
 } from "../types";
 import { uid } from "../types";
 import type { Task } from "./tasks";
+import { migrateProviderInstances } from "./provider-migrate";
 import type { UserRecord } from "./auth";
 import {
   DEFAULT_ENGINE_CONFIG, defaultRouting,
@@ -275,11 +276,12 @@ function repairOnLoad(db: Db): boolean {
   if ("mock" in db.providerSecrets) { delete db.providerSecrets.mock; changed = true; }
   for (const route of Object.values(db.routing)) {
     if (route.primaryInstanceId === "mock") { route.primaryInstanceId = null; changed = true; }
-    if (route.fallbackInstanceIds.includes("mock")) {
-      route.fallbackInstanceIds = route.fallbackInstanceIds.filter((x) => x !== "mock");
-      changed = true;
-    }
+    route.fallbacks = (route.fallbacks ?? (route.fallbackInstanceIds ?? []).map((instanceId) => ({ instanceId })))
+      .filter((f) => f.instanceId !== "mock");
+    route.fallbackInstanceIds = route.fallbacks.map((f) => f.instanceId);
   }
+  // 旧版按用途拆的供应商实例同 baseURL+Key 合并为一个，补模型清单/默认模型
+  if (migrateProviderInstances(db)) changed = true;
   for (const t of db.tasks) {
     if ((t.status === "queued" || t.status === "running") && t.providerId === "mock") {
       t.status = "failed";

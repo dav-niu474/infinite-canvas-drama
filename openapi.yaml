@@ -788,18 +788,18 @@ paths:
   /api/provider-templates:
     get:
       tags: [engine]
-      summary: 预置供应商模板（渠道/baseUrl/模型/单价/拿Key入口）
+      summary: 供应商模板（一个供应商一个模板，各用途适配器/baseUrl/已知模型/拿Key入口）
       operationId: listProviderTemplates
       responses: { '200': { description: 模板数组, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
   /api/provider-instances:
     get:
       tags: [engine]
-      summary: 供应商实例列表（脱敏 hasKey）
+      summary: 已配置供应商列表（脱敏 hasKey，含模型勾选清单与各用途默认）
       operationId: listProviderInstances
       responses: { '200': { description: 实例数组, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
     post:
       tags: [engine]
-      summary: 从模板建实例（五层配置，Key只存服务端）
+      summary: 新建供应商（baseURL+Key 配置一次，Key只存服务端）
       operationId: createProviderInstance
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/InstanceInput' } } } }
       responses: { '201': { description: 已创建实例（脱敏）, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
@@ -812,7 +812,7 @@ paths:
       responses: { '200': { description: 实例, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
     put:
       tags: [engine]
-      summary: 更新实例（apiKey空=保留，clearKey清除）
+      summary: 更新供应商（apiKey空=保留，clearKey清除；models/defaultModels 保存勾选与默认）
       operationId: updateProviderInstance
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/InstanceInput' } } } }
       responses: { '200': { description: 更新后实例, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
@@ -825,26 +825,38 @@ paths:
     parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
     post:
       tags: [engine]
-      summary: 连通性测试（真实最小请求验Key）
+      summary: 测试连通（真实请求/models并同步清单，返回成败/耗时/可用模型数/失败原因）
       operationId: testProviderInstance
       requestBody: { content: { application/json: { schema: { type: object, properties: { skipGenerate: { type: boolean } } } } } }
+      responses: { '200': { description: 测试结果, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+  /api/provider-instances/test-draft:
+    post:
+      tags: [engine]
+      summary: 配置表单测试连通（草稿baseUrl+Key真实请求/models，不落盘，返回成败/耗时/模型数/失败原因）
+      operationId: testDraftConnection
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [templateId, apiKey], properties: { templateId: { type: string }, baseUrl: { type: string }, apiKey: { type: string } } } } } }
       responses: { '200': { description: 测试结果, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
   /api/provider-instances/{id}/models:
     parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
     get:
       tags: [engine]
-      summary: 拉取供应商模型清单
+      summary: 已保存模型清单（归类+勾选+各用途默认）
       operationId: listInstanceModels
       responses: { '200': { description: 模型清单, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
+    post:
+      tags: [engine]
+      summary: 拉取模型（真实请求/models归类合并保存，保留勾选）
+      operationId: syncInstanceModels
+      responses: { '200': { description: 同步后模型清单, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
   /api/routing:
     get:
       tags: [engine]
-      summary: 用途路由（text/image/video/voice主+备用+策略）
+      summary: 用途路由（每用途选供应商+模型，主+备用+策略）
       operationId: getRouting
       responses: { '200': { description: 路由配置, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
     put:
       tags: [engine]
-      summary: 更新用途路由（校验实例用途匹配）
+      summary: 更新用途路由（校验供应商已启用该模型）
       operationId: setRouting
       requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
       responses: { '200': { description: 路由配置, content: { application/json: { schema: { $ref: '#/components/schemas/DataEnvelope' } } } } }
@@ -1036,7 +1048,9 @@ components:
         apiKey: { type: string, description: 只存服务端，响应不回显 }
         clearKey: { type: boolean }
         baseUrl: { type: string }
-        model: { type: string }
+        model: { type: string, description: 兼容旧字段（默认文本模型） }
+        models: { type: array, description: 模型勾选清单（id/purposes/enabled/source）, items: { type: object } }
+        defaultModels: { type: object, description: 每用途默认模型 id, additionalProperties: { type: string } }
         purposes: { type: array, items: { type: string, enum: [text, image, video, voice] } }
         script: { type: string }
         enabled: { type: boolean }

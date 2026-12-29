@@ -7,7 +7,7 @@ import type { GenerateOutput } from "./adapters/types";
 import type { Purpose } from "./catalog";
 import { isProviderError, missingKeyError } from "./errors";
 import {
-  allInstances, assertInstanceReady, fallbackAllowed, resolveRoute,
+  adapterIdForPurpose, allInstances, assertInstanceReady, fallbackAllowed, modelForPurpose, resolveRoute,
 } from "./provider-center";
 import type { ProviderInstance, UsageEvent } from "./provider-types";
 import { estimateCost, reconcileCost } from "./pricing";
@@ -221,50 +221,52 @@ export interface RoutedResult {
 export async function executeRouted(task: Task): Promise<RoutedResult> {
   const db = await readDb();
   executionQueue.setGlobalConcurrency(db.engineConfig.globalConcurrency);
-  let chain: ProviderInstance[];
+  let targets: { instance: ProviderInstance; model?: string; adapterId: string }[];
   let policy: "never" | "on_retryable" | "on_any_except_moderation_auth" = "never";
-  let routeModel: string | undefined;
   if (task.routePurpose) {
     const resolved = resolveRoute(db, task.routePurpose);
-    chain = resolved.chain;
+    targets = resolved.targets;
     policy = resolved.route.fallbackPolicy;
-    routeModel = resolved.route.model;
   } else {
     const inst = allInstances(db).find((i) => i.id === task.providerId);
-    if (inst) chain = [inst];
-    else {
+    if (inst) {
+      targets = [{ instance: inst, model: modelForPurpose(inst, task.kind, task.model), adapterId: adapterIdForPurpose(inst, task.kind) }];
+    } else {
       const secret = db.providerSecrets[task.providerId];
-      chain = [{
+      const legacy: ProviderInstance = {
         id: task.providerId, templateId: task.providerId, adapterId: task.providerId,
         name: task.providerId, channel: "", group: "default",
         apiKey: secret?.apiKey ?? "", baseUrl: secret?.baseUrl, model: secret?.model,
-        purposes: [task.kind], script: `builtin:${task.providerId}`,
+        models: [], defaultModels: {}, purposes: [task.kind], script: `builtin:${task.providerId}`,
         enabled: secret?.enabled ?? true, concurrency: 2, ratePerMinute: 0,
         createdAt: "", updatedAt: "",
-      }];
+      };
+      targets = [{ instance: legacy, model: task.model ?? secret?.model, adapterId: task.providerId }];
     }
   }
+  const chain = targets.map((t) => t.instance);
   const usageEvents: UsageEvent[] = [];
   const fallbackAttempts: RoutedResult["fallbackAttempts"] = [];
   let lastError: unknown;
   for (let idx = 0; idx < chain.length; idx++) {
     const inst = chain[idx];
-    const model = task.model ?? routeModel ?? inst.model ?? getAdapter(inst.adapterId).defaultModel;
+    const adapterId = targets[idx].adapterId;
+    const model = task.model ?? targets[idx].model ?? getAdapter(adapterId).defaultModel;
     const estimate = task.costEstimate !== undefined && idx === 0
       ? task.costEstimate
       : estimateCost(inst, model, { purpose: task.kind, quantity: quantityFor(task) });
     try {
-      assertInstanceReady(inst);
+      assertInstanceReady(inst, task.kind);
       const output = await executionQueue.run(
         { instanceId: inst.id, concurrency: inst.concurrency, ratePerMinute: inst.ratePerMinute },
-        () => getAdapter(inst.adapterId).generate(
+        () => getAdapter(adapterId).generate(
           {
             kind: task.kind, prompt: task.prompt ?? "", model,
             params: task.params, references: task.references,
             idempotencyKey: idx === 0 ? task.idempotencyKey : `${task.idempotencyKey}:fb${idx}`,
           },
           {
-            apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: inst.model,
+            apiKey: inst.apiKey, baseUrl: inst.baseUrl, model,
             timeoutMs: inst.timeoutMs ?? db.engineConfig.defaultTimeoutMs,
             maxRetries: inst.maxRetries ?? db.engineConfig.defaultMaxRetries,
           },
@@ -274,7 +276,7 @@ export async function executeRouted(task: Task): Promise<RoutedResult> {
       usageEvents.push({
         id: uid("usage"), at: new Date().toISOString(), projectId: task.projectId,
         nodeId: task.nodeId, taskId: task.id, stage: task.stage, purpose: task.kind,
-        instanceId: inst.id, templateId: inst.templateId, adapterId: inst.adapterId,
+        instanceId: inst.id, templateId: inst.templateId, adapterId,
         model: output.model, status: "succeeded",
         costEstimate: estimate, costActual, costSource,
         inputTokens: output.usage?.inputTokens, outputTokens: output.usage?.outputTokens,
@@ -288,7 +290,7 @@ export async function executeRouted(task: Task): Promise<RoutedResult> {
       usageEvents.push({
         id: uid("usage"), at: new Date().toISOString(), projectId: task.projectId,
         nodeId: task.nodeId, taskId: task.id, stage: task.stage, purpose: task.kind,
-        instanceId: inst.id, templateId: inst.templateId, adapterId: inst.adapterId,
+        instanceId: inst.id, templateId: inst.templateId, adapterId,
         model, status: "failed", costEstimate: estimate, costActual: 0,
         costSource: "estimated", quantity: quantityFor(task), errorCode: err.code,
       });

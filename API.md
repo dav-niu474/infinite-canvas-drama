@@ -325,24 +325,26 @@ queued ──领取执行──▶ running ──适配器成功──▶ succee
 
 ## 供应商配置中心与执行引擎
 
-五层配置（渠道/分组/Key/用途/调用脚本）+ 用途路由 + 阶段执行。手把手接入见
+一个供应商配置一次（baseURL+Key）→ 自动拉模型归类勾选 → 每用途默认模型 →
+用途路由选「供应商+模型」+ 阶段执行。旧版按用途拆的实例同 baseURL+Key 自动合并。手把手接入见
 [`docs/接入真实模型.md`](docs/接入真实模型.md)，配置页 `/providers`。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/provider-templates` | 预置模板 17 个（聚合/Anthropic/Gemini/Seedance/MiniMax/Kling/Vidu/Wan/PixVerse/Runway/ElevenLabs 等）：默认 baseUrl、模型清单、示意单价、拿 Key 入口 |
-| GET/POST | `/api/provider-instances` | 实例列表（脱敏 hasKey）/ 从模板建实例 `{templateId,name?,channel?,group?,apiKey?,baseUrl?,model?,purposes?,enabled?,concurrency?,ratePerMinute?,unitPriceOverride?}` |
-| GET/PUT/DELETE | `/api/provider-instances/{id}` | 详情/更新（apiKey 空=保留，clearKey=true 清除）/删除（路由引用同步清理） |
-| POST | `/api/provider-instances/{id}/test` | 连通性测试：真实最小请求验 Key（models 模式拉清单不花钱；generate 模式最小生成可能小额费用，`skipGenerate:true` 只验清单；无 Key 明确失败）。结果写回 lastTest |
-| GET | `/api/provider-instances/{id}/models` | 真实拉取模型清单 + 模板预置清单 |
-| GET/PUT | `/api/routing` | 用途路由 text/image/video/voice：主实例+模型+备用链+切换策略（never/on_retryable/on_any_except_moderation_auth；审核/鉴权/缺 Key 永不切，切换记用量与账本） |
+| GET | `/api/provider-templates` | 供应商模板 12 个（OpenAI/聚合、Anthropic、Gemini、SenseNova、Seedance、MiniMax、可灵、Vidu、万相、PixVerse、Runway、ElevenLabs）：各用途适配器、默认 baseUrl、已知模型、拿 Key 入口 |
+| GET/POST | `/api/provider-instances` | 供应商列表（脱敏 hasKey，含 `models` 勾选清单/`defaultModels`）/ 新建供应商（配置一次）`{templateId,name?,apiKey?,baseUrl?,models?,defaultModels?,enabled?,concurrency?}` |
+| GET/PUT/DELETE | `/api/provider-instances/{id}` | 详情/更新（apiKey 空=保留，clearKey=true 清除；`models`/`defaultModels` 保存勾选与默认）/删除（路由引用同步清理） |
+| POST | `/api/provider-instances/test-draft` | 配置表单测试连通：`{templateId,baseUrl?,apiKey}` 真实请求 `/models` 不落盘，返回 `{ok,latencyMs,modelCount,models,message}`，失败 message 给明确原因 |
+| POST | `/api/provider-instances/{id}/test` | 卡片测试连通：真实请求 `/models` 并同步模型清单（generate 类最小生成可能小额费用），返回成败/耗时/可用模型数/失败原因，结果写回 `lastTest` |
+| GET/POST | `/api/provider-instances/{id}/models` | GET 已保存清单（归类+勾选+默认）；POST 真实拉取 `/models` 归类合并保存（保留已有勾选，新模型默认启用） |
+| GET/PUT | `/api/routing` | 用途路由：每用途 `{primaryInstanceId,model,fallbacks:[{instanceId,model}],fallbackPolicy}` 选供应商+模型（模型须为该供应商已启用；审核/鉴权/缺 Key 永不切） |
 | GET | `/api/usage?projectId=&instanceId=` | 用量聚合：按实例/模型/项目/用途的调用数、预估 vs 实际成本、token/字数 + 最近 50 条事件 |
 | GET/PUT | `/api/prompt-templates` | 阶段提示词模板（shuohao 逻辑内置）查看/编辑，`template:null` 恢复默认 |
 | GET/PUT | `/api/engine/queue` | 引擎配置（全局并发/默认超时/重试）与队列状态（运行/等待/按实例） |
 | POST | `/api/projects/{id}/execute` | 阶段执行 `{stage}` 或全流程 `{pipeline:true,stages?}`。stage：outline/character/art/script/staging/storyboard（文本路由真实 LLM，未配置明确报错）/anchor（锚点+三视图+空景+白底）/video/voice（建任务走队列）/editor（ffmpeg 合成计划）/qc（质量门） |
 
 生成类端点（`generate`/`approve`）不传 `providerId` 时按用途路由执行（默认未配置，
-须先在供应商配置页建实例填 Key 并选路由）；传 `providerId` 可为实例 id 或旧适配器 id。任务新增字段：
+须先在供应商配置页配置供应商并选路由）；传 `providerId` 可为供应商实例 id 或旧适配器 id。任务新增字段：
 `stage/routePurpose/instanceId/fallbackAttempts/usage`，结果含 `instanceId/costSource`
 （provider=适配器回执价，estimated=按单价预估对账）。
 

@@ -3,7 +3,7 @@ import type { CanvasNode, ConfirmGateId, NodeVersion, Project } from "../types";
 import { uid } from "../types";
 import { getAdapter } from "./adapters";
 import { badRequest, conflict, notFound } from "./http";
-import { allInstances, assertInstanceReady, resolveRoute } from "./provider-center";
+import { adapterIdForPurpose, allInstances, assertInstanceReady, modelForPurpose, resolveRoute } from "./provider-center";
 import { readDb, updateDb, type Db } from "./store";
 
 /**
@@ -159,18 +159,19 @@ function textCost(oldValue: unknown, newValue: unknown, usage?: { totalTokens?: 
 function resolveRegenProvider(db: Db, kind: "text" | "image", providerId?: string) {
   if (!providerId) {
     const resolved = resolveRoute(db, kind);
-    const inst = resolved.chain[0];
+    const target = resolved.targets[0];
+    const inst = target.instance;
     return {
-      providerId: inst.id, adapter: getAdapter(inst.adapterId),
-      config: { apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: resolved.route.model ?? inst.model },
+      providerId: inst.id, adapter: getAdapter(target.adapterId),
+      config: { apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: target.model },
     };
   }
   const inst = allInstances(db).find((i) => i.id === providerId);
   if (inst) {
-    assertInstanceReady(inst);
+    assertInstanceReady(inst, kind);
     return {
-      providerId: inst.id, adapter: getAdapter(inst.adapterId),
-      config: { apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: inst.model },
+      providerId: inst.id, adapter: getAdapter(adapterIdForPurpose(inst, kind)),
+      config: { apiKey: inst.apiKey, baseUrl: inst.baseUrl, model: modelForPurpose(inst, kind) },
     };
   }
   const adapter = getAdapter(providerId); // 未知 id 明确报错
