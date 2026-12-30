@@ -345,6 +345,14 @@ export function videoUrlOfNode(
   return null;
 }
 
+/** 竖屏画幅（宽<高，如 9:16）：分集卡改左竖图右文字；横屏/方屏保持上下结构。 */
+export function isPortraitAspect(aspect: string): boolean {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*[:/x×]\s*(\d+(?:\.\d+)?)\s*$/.exec(aspect ?? "");
+  if (!m) return false;
+  const w = Number(m[1]); const h = Number(m[2]);
+  return w > 0 && h > 0 && w < h;
+}
+
 export function previewForNode(
   node: Pick<CanvasNode, "type" | "title" | "data">, genre: string, aspect = "9:16",
   projectTitle = "",

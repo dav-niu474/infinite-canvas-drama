@@ -25,7 +25,7 @@ import { normalizeStagingData, type StagingData } from "@/lib/staging";
 import {
   GUIDE_STEPS, PITCH_SECTIONS, STAGES, assetCostShares, benchmarkRows, buildSkeletonProject,
   assetImage, changanDemoProject, characterImage, coverForGenre, extractLeads, findFreeSlot,
-  frameImage, heroForProject, layoutStageNodes, leadsForGenre, loglineFor, nodeHeight, pitchImpact,
+  frameImage, heroForProject, isPortraitAspect, layoutStageNodes, leadsForGenre, loglineFor, nodeHeight, pitchImpact,
   pitchRisks, posterForProject, previewForNode, projectProgress,
   relationshipEdges, resolveOverlaps, sellingPoints, stageIndexForType, stripTitle, videoUrlOfNode,
   type EpisodeContent, type Lead, type PitchSection, type PitchSectionId,
@@ -1682,7 +1682,7 @@ export default function Page() {
             <button className="ghost" disabled={offline} onClick={() => void exportFile("srt").catch((e) => showError(e, "导出失败"))}>导出 SRT</button>
             <button className="ghost danger" disabled={!!busy || offline} onClick={() => void deleteProjectById(project)}>删除项目</button>
           </div>
-          <div className="ep-grid">
+          <div className={`ep-grid${isPortraitAspect(project.meta.aspect) ? " portrait" : ""}`}>
             {episodes.map((e) => {
               const epNodes = project.nodes.filter((n) => e.nodeIds.includes(n.id));
               const epDone = epNodes.filter((n) => n.status === "completed").length;
@@ -2703,7 +2703,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
                 onClick={() => void saveEdit("episodes")}>保存分集梗概</button></div>
             </>
           )}
-          <div className="ep-grid" style={{ padding: "18px 0 0" }}>
+          <div className={`ep-grid${isPortraitAspect(project.meta.aspect) ? " portrait" : ""}`} style={{ padding: "18px 0 0" }}>
             {contents.map((c) => {
               const ep = episodes.find((e) => e.index === c.index);
               return (
@@ -2722,7 +2722,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
                   <h4>{c.title}</h4>
                   <p>{c.synopsis}</p>
                   <div className="hook-line">钩子：{c.hook}<br />悬念：{c.suspense}</div>
-                  <div className="note" style={{ marginTop: 8 }}>点卡进本集画布 →</div>
+                  <div className="note" style={{ paddingTop: 8 }}>点卡进本集画布 →</div>
                   </div>
                 </article>
               );

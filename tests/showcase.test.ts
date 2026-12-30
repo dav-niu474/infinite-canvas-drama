@@ -7,10 +7,21 @@ import {
   CHANGAN_EPISODES, DUKOU_EPISODES, GUIDE_STEPS, NODE_W, STAGES,
   buildSkeletonProject, changanDemoProject, coverForGenre, extractLeads,
   findFreeSlot, generateEpisodeContents, hasOverlap, layoutStageNodes,
-  assetImage, characterImage, frameImage, heroForProject, loglineFor, nodeHeight,
+  assetImage, characterImage, frameImage, heroForProject, isPortraitAspect, loglineFor, nodeHeight,
   posterForProject, previewForNode, projectProgress, resolveOverlaps, sceneImage,
   spentOf, stageIndexForType, videoUrlOfNode,
 } from "@/lib/showcase";
+
+describe("分集卡画幅自适应", () => {
+  it("竖屏左右结构，横屏/方屏上下结构", () => {
+    expect(isPortraitAspect("9:16")).toBe(true);
+    expect(isPortraitAspect("3:4")).toBe(true);
+    expect(isPortraitAspect("16:9")).toBe(false);
+    expect(isPortraitAspect("1:1")).toBe(false);
+    expect(isPortraitAspect("4:3")).toBe(false);
+    expect(isPortraitAspect("")).toBe(false);
+  });
+});
 
 describe("封面配色与宣传语（按题材自动生成，稳定无随机）", () => {
   it("不同题材配色不同，同输入结果稳定", () => {

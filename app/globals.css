@@ -233,6 +233,19 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--g
 .ep-card h4 { margin: 7px 0 8px; font-size: 16px; letter-spacing: 1px; }
 .ep-card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
 .ep-card .hook-line { margin-top: 10px; font-size: 12px; color: var(--faint); line-height: 1.75; }
+/* 竖屏画幅（9:16 等宽<高）：分集卡左右结构，左竖图右文字；横屏保持上下结构 */
+.ep-grid.portrait { grid-template-columns: repeat(auto-fill, minmax(min(440px, 100%), 1fr)); }
+.ep-grid.portrait .ep-card { display: flex; align-items: stretch; }
+.ep-grid.portrait .ep-thumb { flex: 0 0 clamp(128px, 34%, 184px); aspect-ratio: auto; }
+.ep-grid.portrait .ep-thumb img { object-position: center 22%; }
+.ep-grid.portrait .ep-thumb::after {
+  background: linear-gradient(90deg, transparent 62%, rgba(8, 9, 13, .45));
+}
+.ep-grid.portrait .ep-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ep-grid.portrait .ep-body .progress-track { margin-top: auto; }
+.ep-grid.portrait .ep-body > p { margin-bottom: 12px; }
+.ep-grid.portrait .ep-body .hook-line { margin-top: 0; margin-bottom: 14px; }
+.ep-grid.portrait .ep-body .note { margin-top: auto; }
 
 /* ---------- 企划案九页分页（与画布视觉统一，一页一页切换） ---------- */
 .pitch-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
