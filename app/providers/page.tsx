@@ -174,12 +174,11 @@ export default function ProvidersPage() {
   return (
     <div className="shell">
       <div className="topbar">
-        <div>
+        <a className="brand-home" href="/" title="回片单" aria-label="回片单">
           <Brand />
-          <div className="sub">供应商配置中心 · 一个供应商配置一次</div>
-        </div>
+          <span className="sub">供应商配置中心 · 一个供应商配置一次</span>
+        </a>
         <div className="spacer" />
-        <a href="/"><button>← 回画布</button></a>
         {me && (
           <div className="user-menu">
             <span className="who"><a href="/account" style={{ color: "inherit" }}><b>{me.username}</b></a>{me.role === "admin" ? " · 管理员" : ""}</span>
@@ -188,6 +187,12 @@ export default function ProvidersPage() {
         )}
       </div>
 
+      <div className="crumbs">
+        <a className="crumb-back" href="/" title="返回片单" aria-label="返回片单">‹</a>
+        <a className="crumb-link" href="/">片单</a>
+        <span className="crumb-sep">/</span>
+        <span className="crumb-cur">供应商配置中心</span>
+      </div>
       <div className="prov-page">
         <header className="prov-hero">
           <div>

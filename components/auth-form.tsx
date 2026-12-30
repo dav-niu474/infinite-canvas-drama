@@ -73,7 +73,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         <div className="sub">无限画布短剧台 · 小说 → 短剧一站式生产</div>
         <h1>{mode === "register" ? "注册账号" : "登录"}</h1>
         {mode === "register" && !hasUsers && (
-          <p className="auth-note">你是首个用户：注册后成为管理员，演示项目《渡口》归你所有。</p>
+          <p className="auth-note">你是首个用户：注册后成为管理员，案例项目《长安夜行人》归你所有。</p>
         )}
         {registerClosed && <p className="auth-note">公开注册已关闭，请联系管理员开通账号。</p>}
         {(oauth.github || oauth.google) && (

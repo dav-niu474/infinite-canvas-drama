@@ -24,18 +24,23 @@ export default function AccountPage() {
   return (
     <div className="shell">
       <div className="topbar">
-        <div>
+        <a className="brand-home" href="/" title="回片单" aria-label="回片单">
           <Brand />
-          <div className="sub">账号管理 · 改密与账号分配</div>
-        </div>
+          <span className="sub">账号管理 · 改密与账号分配</span>
+        </a>
         <div className="spacer" />
-        <a href="/"><button>← 回画布</button></a>
         {me && (
           <div className="user-menu">
             <span className="who"><b>{me.username}</b>{me.role === "admin" ? " · 管理员" : ""}</span>
             <button className="ghost" onClick={() => void api.logout().then(() => { window.location.href = "/login"; })}>退出</button>
           </div>
         )}
+      </div>
+      <div className="crumbs">
+        <a className="crumb-back" href="/" title="返回片单" aria-label="返回片单">‹</a>
+        <a className="crumb-link" href="/">片单</a>
+        <span className="crumb-sep">/</span>
+        <span className="crumb-cur">账号管理</span>
       </div>
       <div className="prov-page account-page">
         <header className="prov-hero">

@@ -42,7 +42,7 @@ describe("预置管理员（ICD_ADMIN_PASSWORD 注入）", () => {
     expect(db.users).toHaveLength(1);
     expect(db.users[0].username).toBe("dada");
     expect(db.users[0].role).toBe("admin");
-    expect(db.projects.find((p) => p.id === "demo-dukou")?.ownerId).toBe(db.users[0].id);
+    expect(db.projects.find((p) => p.id === "demo-changan")?.ownerId).toBe(db.users[0].id);
   });
 
   it("用初始密码登录 dada 成功", async () => {
@@ -50,7 +50,7 @@ describe("预置管理员（ICD_ADMIN_PASSWORD 注入）", () => {
     expect(res.status).toBe(200);
     const cookie = (res.headers.get("set-cookie") || "").split(";")[0];
     const projects = (await (await projectsGET(req("GET", "/api/projects", undefined, cookie))).json()).data;
-    expect(projects.some((p: any) => p.id === "demo-dukou")).toBe(true);
+    expect(projects.some((p: any) => p.id === "demo-changan")).toBe(true);
   });
 
   it("改密后 env 初始密码不覆盖新密码", async () => {

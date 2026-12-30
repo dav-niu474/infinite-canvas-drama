@@ -7,7 +7,7 @@
  *   payload={sub,iat,exp}；cookie httpOnly + SameSite=Lax，HTTPS 下 Secure。
  *   签名密钥 SESSION_SECRET 必填（生产）；本地开发未设置时用开发兜底密钥并告警，
  *   生产未设置则鉴权直接报错（绝不无签名放行）。
- * - 用户存 Db.users；首个注册用户 role=admin 并接管无主项目（含种子演示《渡口》）。
+ * - 用户存 Db.users；首个注册用户 role=admin 并接管无主项目（含种子案例《长安夜行人》）。
  * - 注册默认开放（邮箱注册 / GitHub / Google 一键注册登录，见 oauth.ts）；
  *   ICD_ALLOW_REGISTER=false 可关闭公开注册（预置管理员 dada 不受影响）。
  * - 邮箱唯一（小写归一）；OAuth 用户 passwordHash 为空，只能走 OAuth 登录，
@@ -41,7 +41,7 @@ export interface UserRecord {
   createdAt: string;
   avatarUrl?: string;
   oauth?: OAuthIdentity[];
-  /** 演示项目《渡口》副本已种/已接管的时间；缺失=存量账号待自愈补种 */
+  /** 案例项目《长安夜行人》副本已种/已接管的时间；缺失=存量账号待自愈补种 */
   demoSeededAt?: string;
 }
 
@@ -248,10 +248,10 @@ export async function registerUser(
     user.demoSeededAt = new Date().toISOString();
     db.users.push(user);
     if (isFirst) {
-      // 首个用户（管理员）接管全部无主项目，含种子演示《渡口》
+      // 首个用户（管理员）接管全部无主项目，含种子案例《长安夜行人》
       for (const p of db.projects) if (!p.ownerId) p.ownerId = user.id;
     } else {
-      // 新用户自动获得自己的演示《渡口》完整副本，进门即有实例数据
+      // 新用户自动获得自己的案例《长安夜行人》完整副本，进门即有实例数据
       seedDemoProjectForUser(db, user.id);
     }
     return publicUser(user);

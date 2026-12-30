@@ -322,6 +322,29 @@ export interface NodePreview {
   gradient: string; glyph: string; ratio: string; caption: string;
 }
 
+/**
+ * 视频节点可播放 URL：优先当前启用 Take 的 output，其次节点数据字段。
+ * 只认真实 URL（http(s)/data:video/blob/站内视频文件），生成结果描述文本不算，
+ * 无 URL 返回 null，界面据此明确显示「未生成」，不假播。
+ */
+export function videoUrlOfNode(
+  node: Pick<CanvasNode, "type" | "data" | "takes" | "activeTakeIndex">,
+): string | null {
+  if (node.type !== "video") return null;
+  const active = node.activeTakeIndex >= 0 ? node.takes[node.activeTakeIndex] : undefined;
+  const candidates = [
+    active?.output,
+    node.data.videoUrl, node.data.url, node.data.output, node.data.src,
+  ];
+  for (const c of candidates) {
+    if (typeof c !== "string") continue;
+    const url = c.trim();
+    if (/^(https?:\/\/|data:video\/|blob:)/i.test(url)) return url;
+    if (/^\/?[\w\-./]+\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url)) return url;
+  }
+  return null;
+}
+
 export function previewForNode(
   node: Pick<CanvasNode, "type" | "title" | "data">, genre: string, aspect = "9:16",
   projectTitle = "",
@@ -736,15 +759,17 @@ export function buildSkeletonProject(input: SkeletonInput): Project {
 export const CHANGAN_NOVEL_EXCERPT =
   "第一章 铜更牌\n三更的梆子敲过第二遍，长安夜街的灯一盏盏熄下去。老刘提着灯笼拐进西市后巷，脚下一绊——一个人直挺挺躺在青石板上，官靴还沾着新泥，手里死死攥着半块铜更牌。老刘的梆子停在半空。他敲了四十年更，知道夜里走动的人都有规矩，也知道这半块牌子，不该出现在死人手里。\n裴行之赶到时，沈砚已经蹲在尸体边。她抬头说：“勒死的，细线。裴大人，这手法，十年前我见过。”";
 
-export function changanDemoProject(): Project {
+export function changanDemoProject(id?: string): Project {
   return buildSkeletonProject({
+    id,
     title: "长安夜行人", genre: "古装悬疑", episodes: 12, episodeSeconds: 90,
     aspect: "9:16", budget: 80, novelText: CHANGAN_NOVEL_EXCERPT,
     style: "唐风夜色写实", demoCase: "changan-night-walker",
+    restEpisodeStatus: "empty",
     leads: [
-      { name: "裴行之", role: "男主", profile: "29岁，大理寺评事，玄色圆领袍，眉目冷峻，腰悬铜鱼袋" },
-      { name: "沈砚", role: "女主", profile: "26岁，女仵作，青布束袖，手腕有旧伤疤，验尸时话极少" },
-      { name: "老刘", role: "配角", profile: "63岁，更夫，敲了四十年更，长安夜街每条巷子都记在心里" },
+      { name: "裴行之", role: "男主", profile: "29岁，大理寺评事，玄色圆领袍，眉目冷峻，腰悬铜鱼袋", appearance: "29 岁男子，眉目冷峻，鼻梁挺直，左眉尾一道浅疤（一致性识别点），束发戴幞头", costume: "玄色圆领袍，革带悬铜鱼袋；黑色官靴；随身大理寺腰牌", personality: "冷静缜密，话少而准，查案时不留情面", voiceDesc: "青年男声，低沉冷静，语速平稳", voicePrompt: "young man, calm and authoritative Tang dynasty official" },
+      { name: "沈砚", role: "女主", profile: "26岁，女仵作，青布束袖，手腕有旧伤疤，验尸时话极少", appearance: "26 岁女子，清瘦利落，右手腕一道旧伤疤（一致性识别点），长发束成高髻", costume: "青布束袖短衫，深色长裙；随身验尸银针包", personality: "话极少，观察入微，对死者比对活人温柔", voiceDesc: "青年女声，清冷克制，语速偏慢", voicePrompt: "young woman, cool and restrained forensic examiner" },
+      { name: "老刘", role: "配角", profile: "63岁，更夫，敲了四十年更，长安夜街每条巷子都记在心里", appearance: "63 岁老更夫，背微驼，花白胡须，左耳缺一小块（一致性识别点）", costume: "粗布短褐，腰挂铜锣与梆子；手提纸灯笼", personality: "嘴碎心细，夜街规矩倒背如流，关键时刻敢担事", voiceDesc: "老年男声，沙哑带关中口音", voicePrompt: "elderly night watchman, husky voice with Shaanxi accent" },
     ],
     sceneName: "长安夜街", propName: "铜更牌",
     sceneAnchors: ["西市牌楼", "青石板巷", "更楼灯火", "坊墙转角"],
@@ -757,6 +782,11 @@ export function changanDemoProject(): Project {
       { kind: "action", text: "沈砚蹲下验尸，指尖停在死者颈侧的细痕上" },
       { kind: "dialogue", speaker: "沈砚", text: "细线勒死的。这手法，十年前我见过。" },
       { kind: "vo", speaker: "裴行之", text: "半块铜更牌，另一半在谁手里？" },
+    ],
+    segFrames: [
+      "三更夜街，老刘提灯拐进西市后巷，灯笼光扫过青石板上的尸体",
+      "裴行之封巷，沈砚蹲下验尸，指尖停在死者颈侧细痕",
+      "半块铜更牌特写，裴行之与沈砚隔着尸体对视",
     ],
   });
 }

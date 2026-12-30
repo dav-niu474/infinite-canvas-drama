@@ -76,10 +76,10 @@ describe("登录系统", () => {
     adminCookie = cookieOf(res);
 
     const projects = (await (await projectsGET(req("GET", "/api/projects", undefined, adminCookie))).json()).data;
-    expect(projects.some((p: any) => p.id === "demo-dukou")).toBe(true);
-    adminProjectId = "demo-dukou";
+    expect(projects.some((p: any) => p.id === "demo-changan")).toBe(true);
+    adminProjectId = "demo-changan";
     const db = await readDb();
-    expect(db.projects.find((p) => p.id === "demo-dukou")?.ownerId).toBe(body.data.user.id);
+    expect(db.projects.find((p) => p.id === "demo-changan")?.ownerId).toBe(body.data.user.id);
     expect(db.users[0].passwordHash).toMatch(/^pbkdf2\$/);
   });
 
@@ -115,11 +115,13 @@ describe("登录系统", () => {
     userCookie = cookieOf(res);
 
     const list = (await (await projectsGET(req("GET", "/api/projects", undefined, userCookie))).json()).data;
-    // 新用户自动获得自己的《渡口》完整副本（新 id），看不到管理员那份
+    // 新用户自动获得自己的《长安夜行人》完整副本（新 id），看不到管理员那份
     expect(list).toHaveLength(1);
-    expect(list[0].title).toContain("渡口");
+    expect(list[0].title).toContain("长安夜行人");
     expect(list[0].id).not.toBe(adminProjectId);
     expect(list[0].nodes.length).toBeGreaterThan(0);
+    expect(list[0].title).not.toContain("渡口");
+    expect(list[0].nodes.find((n: any) => n.type === "outline")?.data.demoCase).toBe("changan-night-walker");
     const ownDemo = await projectGET(
       req("GET", `/api/projects/${list[0].id}`, undefined, userCookie), ctx({ id: list[0].id }),
     );

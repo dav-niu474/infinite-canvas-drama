@@ -9,7 +9,7 @@ import {
   findFreeSlot, generateEpisodeContents, hasOverlap, layoutStageNodes,
   assetImage, characterImage, frameImage, heroForProject, loglineFor, nodeHeight,
   posterForProject, previewForNode, projectProgress, resolveOverlaps, sceneImage,
-  spentOf, stageIndexForType,
+  spentOf, stageIndexForType, videoUrlOfNode,
 } from "@/lib/showcase";
 
 describe("封面配色与宣传语（按题材自动生成，稳定无随机）", () => {
@@ -136,6 +136,23 @@ describe("十阶段布局与防重叠", () => {
     expect(sceneImage("夜渡口场景", "")).toBe("/assets/scene-ferry.jpg");
     expect(assetImage("道具", "未寄出的信")).toBe("/assets/prop-letter-plaque.jpg");
     expect(frameImage("分镜段 2")).toBe("/assets/frame-2.jpg");
+  });
+  it("视频可播放 URL 只认当前 Take/数据字段的真实 URL，无视频返回 null 不假播", () => {
+    const video = demoProject().nodes.find((n) => n.type === "video")!;
+    expect(videoUrlOfNode(video)).toBeNull();
+    const withTake = {
+      ...video,
+      takes: [{ id: "t1", createdAt: "", model: "m", providerId: "p", prompt: "",
+        params: {}, inputFingerprint: "", output: "https://cdn.example.com/v.mp4?sig=1", cost: 1 }],
+      activeTakeIndex: 0,
+    };
+    expect(videoUrlOfNode(withTake)).toBe("https://cdn.example.com/v.mp4?sig=1");
+    // 描述文本不是 URL；非视频节点不取
+    expect(videoUrlOfNode({ ...withTake, takes: [{ ...withTake.takes[0], output: "已生成视频段" }] }))
+      .toBeNull();
+    expect(videoUrlOfNode({ ...withTake, type: "segment" as const })).toBeNull();
+    expect(videoUrlOfNode({ ...video, data: { ...video.data, videoUrl: "/media/a.webm" } }))
+      .toBe("/media/a.webm");
   });
 });
 

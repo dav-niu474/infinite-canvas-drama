@@ -73,8 +73,8 @@ describe("lib/api-client 类型化封装", () => {
 describe("confirm-gates 端点", () => {
   let dataDir: string;
   let cookie = "";
-  const ctx = { params: Promise.resolve({ id: "demo-dukou" }) };
-  const req = (body: unknown) => new Request("http://test/api/projects/demo-dukou/confirm-gates", {
+  const ctx = { params: Promise.resolve({ id: "demo-changan" }) };
+  const req = (body: unknown) => new Request("http://test/api/projects/demo-changan/confirm-gates", {
     method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify(body),
   });
   const getReq = () => new Request("http://test", { headers: { Cookie: cookie } });

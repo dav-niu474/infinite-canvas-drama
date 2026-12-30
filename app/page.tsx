@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ReactFlow, Background, BackgroundVariant, MiniMap, Handle, Position,
   applyNodeChanges, type Node, type Edge, type NodeChange, type Connection,
@@ -26,7 +27,7 @@ import {
   assetImage, changanDemoProject, characterImage, coverForGenre, extractLeads, findFreeSlot,
   frameImage, heroForProject, layoutStageNodes, leadsForGenre, loglineFor, nodeHeight, pitchImpact,
   pitchRisks, posterForProject, previewForNode, projectProgress,
-  relationshipEdges, resolveOverlaps, sellingPoints, stageIndexForType, stripTitle,
+  relationshipEdges, resolveOverlaps, sellingPoints, stageIndexForType, stripTitle, videoUrlOfNode,
   type EpisodeContent, type Lead, type PitchSection, type PitchSectionId,
 } from "@/lib/showcase";
 
@@ -62,6 +63,28 @@ const GENRES = ["年代情感", "古装悬疑", "都市逆袭", "悬疑推理", 
 
 type View = "home" | "episodes" | "outline" | "canvas";
 interface GuideState { projectId: string; step: number; done: boolean }
+
+/* 前进/后退设计（无导航胶囊）：
+ * - 层级：片单 → 分集/企划案 → 画布；进下一级靠卡片动作与标题区小链接，
+ *   返回靠每页左上返回箭头（回父级）+ 面包屑小字（片单/片名/当前页）。
+ * - 浏览器后退/前进：视图写入 hash 路由（#/、#/p/<id>/episodes|outline、
+ *   #/p/<id>/canvas/<epId>），pushState 入栈、popstate 恢复，深链可直达。 */
+interface Route { view: View; projectId?: string; episodeId?: string }
+function routeHash(r: Route): string {
+  if (r.view === "home" || !r.projectId) return "#/";
+  return r.view === "canvas"
+    ? `#/p/${encodeURIComponent(r.projectId)}/canvas/${encodeURIComponent(r.episodeId ?? "ep1")}`
+    : `#/p/${encodeURIComponent(r.projectId)}/${r.view}`;
+}
+function parseHash(hash: string): Route {
+  const m = hash.match(/^#\/p\/([^/]+)\/(episodes|outline|canvas)(?:\/([^/]+))?/);
+  if (!m) return { view: "home" };
+  return {
+    view: m[2] as View,
+    projectId: decodeURIComponent(m[1]),
+    episodeId: m[3] ? decodeURIComponent(m[3]) : "ep1",
+  };
+}
 interface CanvasSnapshot {
   projectId: string; label: string;
   nodes: CanvasNode[]; edges: SanitizedProject["edges"];
@@ -163,6 +186,61 @@ const NODE_TYPE_ICON: Record<NodeType, string> = {
   qc: "✓", text: "T", group: "▣",
 };
 
+/**
+ * 视频点击播放预览（节点卡 + 检查器大图共用）：
+ * 有真实视频 URL 才渲染 <video> 并可播放/暂停；无 URL 只显示封面帧与「未生成」，不假播。
+ */
+function VideoPreview({ src, poster, title, variant }: {
+  src: string | null; poster: string; title: string; variant: "card" | "inspector";
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setPlaying(false); setFailed(false); }, [src]);
+  const toggle = () => {
+    const v = ref.current;
+    if (!src || failed || !v) return;
+    if (v.paused || v.ended) {
+      void v.play().catch(() => setFailed(true));
+    } else {
+      v.pause();
+    }
+  };
+  return (
+    <div className={`video-preview ${variant}${playing ? " playing" : ""}${src && !failed ? "" : " empty"}`}
+      onClick={(e) => { e.stopPropagation(); toggle(); }}
+      onPointerDown={(e) => e.stopPropagation()}>
+      {src && !failed ? (
+        <video ref={ref} src={src} poster={poster} preload="metadata" playsInline
+          aria-label={`${title}视频预览`}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onError={() => { setFailed(true); setPlaying(false); }} />
+      ) : (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img className="cover" src={poster} alt={`${title}预览图`} draggable={false} />
+      )}
+      <button type="button" className="video-play-btn nodrag"
+        disabled={!src || failed}
+        aria-label={failed ? `${title}视频加载失败`
+          : !src ? `${title}未生成视频`
+          : playing ? `暂停${title}` : `播放${title}`}
+        title={failed ? "视频加载失败" : !src ? "未生成视频" : playing ? "暂停" : "播放"}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => { e.stopPropagation(); toggle(); }}>
+        {failed ? "加载失败" : !src ? "未生成" : playing ? "❚❚" : "▶"}
+      </button>
+      {variant === "inspector" && !src && !failed && (
+        <span className="video-empty-note">未生成视频 · 批准报价生成后在此点击播放</span>
+      )}
+      {variant === "inspector" && failed && (
+        <span className="video-empty-note">视频加载失败 · 当前 Take 的 URL 无法播放</span>
+      )}
+    </div>
+  );
+}
+
 function DramaNode({ data, selected }: {
   data: { node: CanvasNode; genre: string; aspect: string; projectTitle?: string };
   selected?: boolean;
@@ -175,13 +253,17 @@ function DramaNode({ data, selected }: {
     <div className={`drama-node${selected ? " selected" : ""}`} title={n.staleReason || n.title}>
       <Handle type="target" position={Position.Left} />
       <div className={`preview${n.type === "character" ? " character" : ""}`}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img className={preview.fit} src={preview.image} alt={`${n.title}预览图`}
-          style={{ objectPosition: preview.position }} draggable={false} />
+        {n.type === "video" ? (
+          <VideoPreview src={videoUrlOfNode(n)} poster={preview.image}
+            title={n.title} variant="card" />
+        ) : (
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img className={preview.fit} src={preview.image} alt={`${n.title}预览图`}
+            style={{ objectPosition: preview.position }} draggable={false} />
+        )}
         {n.type === "character" && (
           <div className="view-tags"><span>正面</span><span>侧面</span><span>背面</span></div>
         )}
-        {n.type === "video" && <span className="play-badge" aria-hidden>▶</span>}
       </div>
       <div className="body">
         <div className="type-line">
@@ -267,6 +349,28 @@ export default function Page() {
   const historyFutureRef = useRef<CanvasSnapshot[]>([]);
   const dragSnapshotRef = useRef<CanvasSnapshot | null>(null);
   const gatesAutoKeyRef = useRef("");
+  const projectIdRef = useRef<string | undefined>(undefined);
+  projectIdRef.current = project?.id;
+  const episodeIdRef = useRef(episodeId);
+  episodeIdRef.current = episodeId;
+
+  /** 页面跳转统一入口：写 hash 路由入浏览器历史栈（后退/前进可用），同址不重复入栈 */
+  const navigate = useCallback((nextView: View,
+    opts?: { projectId?: string; episodeId?: string; replace?: boolean }) => {
+    const hash = routeHash({
+      view: nextView,
+      projectId: opts?.projectId ?? projectIdRef.current,
+      episodeId: opts?.episodeId ?? episodeIdRef.current,
+    });
+    if (typeof window !== "undefined") {
+      if (window.location.hash === hash || opts?.replace) {
+        window.history.replaceState(null, "", hash);
+      } else {
+        window.history.pushState(null, "", hash);
+      }
+    }
+    setView(nextView);
+  }, []);
 
   const offline = offlineCacheAt !== null;
   const showError = useCallback((err: unknown, prefix = "接口错误") => {
@@ -322,7 +426,18 @@ export default function Page() {
           if (list.some((p) => p.id === g.projectId)) setGuide(g);
         }
       } catch { /* 忽略 */ }
-      setView("home");
+      /* 深链/刷新恢复：hash 路由指向的项目存在则直达该页，否则回片单并修正地址 */
+      const route = parseHash(window.location.hash);
+      if (route.view !== "home" && route.projectId
+        && list.some((p) => p.id === route.projectId)) {
+        await refresh(route.projectId);
+        if (seq !== loadSeq.current) return;
+        setEpisodeId(route.episodeId ?? "ep1");
+        setView(route.view);
+      } else {
+        if (route.view !== "home") window.history.replaceState(null, "", "#/");
+        setView("home");
+      }
     } catch (err) {
       if (seq !== loadSeq.current) return;
       showError(err, "API 不可用");
@@ -335,13 +450,18 @@ export default function Page() {
           setProviders(cache.project.providers);
           setLedger(null); setTasks([]);
           setOfflineCacheAt(cache.savedAt);
+          const route = parseHash(window.location.hash);
+          if (route.view !== "home" && route.projectId === cache.project.id) {
+            setEpisodeId(route.episodeId ?? "ep1");
+            setView(route.view);
+          }
           setNotice(`API 不可用，当前显示 ${new Date(cache.savedAt).toLocaleString()} 的 localStorage 离线缓存（只读，写操作已禁用）。恢复服务后点「重新连接」。`);
         }
       } catch { /* 缓存损坏则只显示错误 */ }
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
-  }, [showError]);
+  }, [showError, refresh]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -492,7 +612,8 @@ export default function Page() {
     ?? (project ? +project.ledger.filter((l) => l.kind === "charge").reduce((s, l) => s + l.amount, 0).toFixed(2) : 0);
   const failedTasks = tasks.filter((t) => t.status === "failed");
 
-  const openProject = useCallback(async (id: string, nextView: View = "episodes", epId = "ep1") => {
+  const openProject = useCallback(async (id: string, nextView: View = "episodes", epId = "ep1",
+    opts?: { history?: "push" | "none" }) => {
     setBusy("打开项目");
     try {
       if (!offline) await refresh(id);
@@ -505,19 +626,41 @@ export default function Page() {
       setCanvasPanel(null); setAddMenuOpen(false);
       historyPastRef.current = []; historyFutureRef.current = []; setHistoryTick((t) => t + 1);
       fitKeyRef.current = "";
-      setView(nextView);
+      if (opts?.history === "none") setView(nextView);
+      else navigate(nextView, { projectId: id, episodeId: epId });
     } catch (err) { showError(err, "打开项目失败"); } finally { setBusy(null); }
-  }, [offline, projects, refresh, showError]);
+  }, [offline, projects, refresh, showError, navigate]);
 
   const enterCanvas = useCallback((ep?: Episode) => {
     if (ep) setEpisodeId(ep.id);
     fitKeyRef.current = "";
     setCanvasPanel(null); setAddMenuOpen(false);
-    setView("canvas");
+    navigate("canvas", { episodeId: ep?.id });
     if (ep && ep.nodeIds.length === 0) {
       setNotice(`第 ${ep.index} 集梗概已备、画布节点尚未单独搭建，当前显示项目级节点（第 1 集全流程）。`);
     }
-  }, []);
+  }, [navigate]);
+
+  /* 浏览器后退/前进：popstate 按 hash 路由恢复视图（项目不同则重新打开，不重复入栈） */
+  useEffect(() => {
+    const onPop = () => {
+      const route = parseHash(window.location.hash);
+      if (route.view === "home" || !route.projectId) { setView("home"); return; }
+      if (projectIdRef.current === route.projectId) {
+        setEpisodeId(route.episodeId ?? "ep1");
+        setCanvasPanel(null); setAddMenuOpen(false);
+        setView(route.view);
+      } else {
+        void openProject(route.projectId, route.view, route.episodeId ?? "ep1", { history: "none" });
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("hashchange", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("hashchange", onPop);
+    };
+  }, [openProject]);
 
   /* ---------- 项目增删 / 演示案例 ---------- */
 
@@ -566,7 +709,7 @@ export default function Page() {
       await api.deleteProject(p.id);
       setProjects(await api.listProjects());
       if (guide?.projectId === p.id) persistGuide(null);
-      if (project?.id === p.id) { setProject(null); setView("home"); }
+      if (project?.id === p.id) { setProject(null); navigate("home", { replace: true }); }
       setNotice(`已删除《${stripTitle(p.title)}》。`);
     } catch (err) { showError(err, "删除项目失败"); } finally { setBusy(null); }
   };
@@ -1182,10 +1325,10 @@ export default function Page() {
     try {
       switch (step.id) {
         case "create":
-          setView("episodes");
+          navigate("episodes");
           break;
         case "skeleton":
-          setView("outline");
+          navigate("outline");
           await lockPitch();
           break;
         case "anchor": {
@@ -1247,7 +1390,7 @@ export default function Page() {
   const guideReplay = () => {
     if (!guide) return;
     persistGuide({ projectId: guide.projectId, step: 0, done: false });
-    setView("episodes");
+    navigate("episodes");
     setNotice("引导重播：已完成的操作（确认门/生成/导出）重复执行不会重复扣费。");
   };
 
@@ -1362,7 +1505,7 @@ export default function Page() {
     );
   }
 
-  // 引导卡只给空画布/未搭建的集：已有已完成节点（如演示《渡口》、模板初稿）默认不打扰
+  // 引导卡只给空画布/未搭建的集：已有已完成节点（如案例《长安夜行人》、模板初稿）默认不打扰
   const canvasUnbuilt = visibleNodes.length === 0
     || visibleNodes.every((n) => n.status !== "completed" && n.takes.length === 0);
   const startCardKey = project ? `${project.id}:${currentEpisode?.id ?? episodeId}` : "";
@@ -1381,20 +1524,11 @@ export default function Page() {
   return (
     <main className={`shell view-${view}${guideActive ? " guide-active" : ""}`}>
       <header className="topbar">
-        <div>
+        <a className="brand-home" href="#/" title="回片单首页" aria-label="回片单首页"
+          onClick={(e) => { e.preventDefault(); navigate("home"); }}>
           <Brand />
-          <div className="sub">无限画布短剧台 · 小说 → 短剧一站式生产</div>
-        </div>
-        <nav className="top-nav">
-          <button className={view === "home" ? "primary" : "ghost"} onClick={() => setView("home")}>片单首页</button>
-          {project && view !== "home" && (
-            <>
-              <button className={view === "episodes" ? "primary" : "ghost"} onClick={() => setView("episodes")}>分集</button>
-              <button className={view === "outline" ? "primary" : "ghost"} onClick={() => setView("outline")}>企划案</button>
-              <button className={view === "canvas" ? "primary" : "ghost"} onClick={() => enterCanvas(currentEpisode ?? undefined)}>画布</button>
-            </>
-          )}
-        </nav>
+          <span className="sub">无限画布短剧台 · 小说 → 短剧一站式生产</span>
+        </a>
         <div className="spacer" />
         {guide && !guideActive && (
           <button onClick={() => void openProject(guide.projectId, "episodes")}>
@@ -1495,6 +1629,20 @@ export default function Page() {
       {/* ---------- 分集页推广横幅 ---------- */}
       {view === "episodes" && project && (
         <section>
+          <div className="crumbs">
+            <button className="crumb-back" title="返回片单" aria-label="返回片单"
+              onClick={() => navigate("home")}>‹</button>
+            <a className="crumb-link" href="#/" onClick={(e) => { e.preventDefault(); navigate("home"); }}>片单</a>
+            <span className="crumb-sep">/</span>
+            <span className="crumb-title">《{stripTitle(project.title)}》</span>
+            <span className="crumb-sep">/</span>
+            <span className="crumb-cur">分集</span>
+            <span className="spacer" />
+            <span className="title-links">
+              <button onClick={() => navigate("outline")}>企划案</button><i>·</i>
+              <button onClick={() => enterCanvas(episodes[0])}>画布</button>
+            </span>
+          </div>
           <div className="hero">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img className="hero-bg" src={heroForProject(project.title, project.meta.genre)}
@@ -1519,7 +1667,7 @@ export default function Page() {
             </div>
             <div className="btn-row" style={{ marginTop: 26 }}>
               <button className="primary" onClick={() => enterCanvas(episodes[0])}>进入画布制作</button>
-              <button onClick={() => setView("outline")}>企划案</button>
+              <button onClick={() => navigate("outline")}>企划案</button>
             </div>
             </div>
           </div>
@@ -1588,7 +1736,8 @@ export default function Page() {
           onRegen={regenPitch} onAcceptRegen={acceptRegenPitch}
           onLoadVersions={loadPitchVersions} onRollback={rollbackPitch}
           onCanvas={(ep) => enterCanvas(ep ?? episodes[0])}
-          onEpisodes={() => setView("episodes")}
+          onEpisodes={() => navigate("episodes")}
+          onHome={() => navigate("home")}
         />
       )}
 
@@ -1604,17 +1753,27 @@ export default function Page() {
             }}>
             {/* 顶栏浮层：片名 / 集 / 预算 / 确认门收进来 */}
             <div className="canvas-topbar">
+              <a className="canvas-brand" href="#/" title="回片单首页" aria-label="回片单首页"
+                onClick={(e) => { e.preventDefault(); navigate("home"); }}>
+                <Brand />
+              </a>
               <button className="canvas-back" title="回分集页" aria-label="回分集页"
-                onClick={() => setView("episodes")}>‹</button>
+                onClick={() => navigate("episodes")}>‹</button>
               <div className="canvas-title-block">
                 <div className="canvas-title">{stripTitle(project.title)}</div>
-                <div className="canvas-subtitle">
-                  {currentEpisode ? `第 ${currentEpisode.index} 集 · ${currentEpisode.title}` : "全流程画布"}
-                  <span className="canvas-meta"> · {project.meta.genre} · {project.meta.aspect} · {project.meta.episodeSeconds}s/集 · {visibleNodes.length} 节点</span>
+                <div className="canvas-subtitle crumbs canvas-crumbs">
+                  <a className="crumb-link" href="#/" onClick={(e) => { e.preventDefault(); navigate("home"); }}>片单</a>
+                  <span className="crumb-sep">/</span>
+                  <span className="crumb-title">{stripTitle(project.title)}</span>
+                  <span className="crumb-sep">/</span>
+                  <span className="crumb-cur">
+                    {currentEpisode ? `第 ${currentEpisode.index} 集 · 画布` : "画布"}
+                  </span>
+                  <span className="canvas-meta"> · {project.meta.genre} · {project.meta.aspect} · {visibleNodes.length} 节点</span>
                   <span className="canvas-title-links">
-                    <button onClick={() => setView("episodes")}>分集</button>
+                    <button onClick={() => navigate("episodes")}>分集</button>
                     <i>·</i>
-                    <button onClick={() => setView("outline")}>企划案</button>
+                    <button onClick={() => navigate("outline")}>企划案</button>
                   </span>
                 </div>
               </div>
@@ -1764,11 +1923,12 @@ export default function Page() {
                     {canvasPanel === "inspector"
                       ? (selectedEdge ? "连线详情" : "节点详情")
                       : canvasPanel === "production" ? "流程与账单" : "项目菜单"}
-                    <span>
-                      {canvasPanel === "inspector" ? "一页滚动看完"
-                        : canvasPanel === "production" ? "整体级 · 报价 / 任务 / 用量账"
-                        : "整体级 · 确认门 / 供应商 / 导出"}
-                    </span>
+                    {canvasPanel !== "inspector" && (
+                      <span>
+                        {canvasPanel === "production" ? "整体级 · 报价 / 任务 / 用量账"
+                          : "整体级 · 确认门 / 供应商 / 导出"}
+                      </span>
+                    )}
                   </div>
                   <button className="canvas-drawer-close" aria-label="关闭抽屉"
                     onClick={() => setCanvasPanel(null)}>✕</button>
@@ -1911,8 +2071,8 @@ export default function Page() {
                         <div className="note">真实供应商生成并计费；未配置请去供应商配置页填 Key 并选用途路由。</div>
                       </div>
                       <div className="btn-row now-actions">
-                        <button onClick={() => setView("episodes")}>← 分集页</button>
-                        <button onClick={() => setView("outline")}>企划案</button>
+                        <button onClick={() => navigate("episodes")}>← 分集页</button>
+                        <button onClick={() => navigate("outline")}>企划案</button>
                         {me?.role === "admin" && <a href="/providers"><button>供应商配置</button></a>}
                       </div>
 
@@ -2052,7 +2212,7 @@ export default function Page() {
               </div>
               <div className="btn-row">
                 <button className="primary" onClick={guideReplay}>重播引导</button>
-                <button onClick={() => { persistGuide(null); setView("home"); }}>回片单首页</button>
+                <button onClick={() => { persistGuide(null); navigate("home"); }}>回片单首页</button>
                 <button className="ghost" onClick={guideExit}>关闭</button>
               </div>
             </>
@@ -2094,7 +2254,7 @@ function pitchText(v: unknown): string {
 }
 
 function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleConfirm,
-  onLock, onAddNote, onRegen, onAcceptRegen, onLoadVersions, onRollback, onCanvas, onEpisodes }: {
+  onLock, onAddNote, onRegen, onAcceptRegen, onLoadVersions, onRollback, onCanvas, onEpisodes, onHome }: {
   project: SanitizedProject; episodes: Episode[]; busy: string | null; offline: boolean;
   onSaveSection: (section: PitchSectionId, data: Record<string, unknown>) => Promise<void>;
   onToggleConfirm: (section: PitchSectionId, confirmed: boolean) => Promise<void>;
@@ -2104,7 +2264,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
   onAcceptRegen: (section: PitchSectionId, candidate: RegenCandidate) => Promise<void>;
   onLoadVersions: () => Promise<NodeVersion[]>;
   onRollback: (versionId: string) => Promise<void>;
-  onCanvas: (ep?: Episode) => void; onEpisodes: () => void;
+  onCanvas: (ep?: Episode) => void; onEpisodes: () => void; onHome: () => void;
 }) {
   const outline = outlineOf(project);
   const d = outline?.data ?? {};
@@ -2291,14 +2451,24 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
   return (
     <section className="pitch-page">
       <div className="pitch-topbar">
-        <span className="pitch-book-title">《{stripTitle(project.title)}》企划案</span>
+        <button className="crumb-back" title="返回分集" aria-label="返回分集"
+          onClick={onEpisodes}>‹</button>
+        <span className="crumbs" style={{ padding: 0 }}>
+          <a className="crumb-link" href="#/" onClick={(e) => { e.preventDefault(); onHome(); }}>片单</a>
+          <span className="crumb-sep">/</span>
+          <span className="crumb-title">《{stripTitle(project.title)}》</span>
+          <span className="crumb-sep">/</span>
+          <span className="crumb-cur">企划案</span>
+        </span>
         <span className="tag plain">系列企划案 Series Bible · 九页</span>
         {pitchVersion > 0 && (
           <span className="tag">企划案 v{pitchVersion}{lockedAt ? ` · 锁定于 ${new Date(lockedAt).toLocaleString()}` : ""}</span>
         )}
         <span className="spacer" />
-        <button onClick={onEpisodes}>分集生产页 →</button>
-        <button className="primary" onClick={() => onCanvas(episodes[0])}>进入画布</button>
+        <span className="title-links">
+          <button onClick={onEpisodes}>分集</button><i>·</i>
+          <button onClick={() => onCanvas(episodes[0])}>画布</button>
+        </span>
       </div>
       <nav className="pitch-mobile-strip" aria-label="企划案章节">
         {PAGES.map((pg, i) => (
@@ -2865,6 +3035,14 @@ const TYPE_GUIDE: Record<NodeType, string> = {
   group: "下一步：把相关节点拖近归组，方便整组移动与查看。",
 };
 
+/** 角色四格三视图：x=三视图整图横向裁切序号，head=正脸大头照（顶部裁切） */
+const CHARACTER_VIEWS = [
+  { label: "正面全身", x: 0, head: false },
+  { label: "正脸大头照", x: 0, head: true },
+  { label: "90°侧面", x: 1, head: false },
+  { label: "背面", x: 2, head: false },
+] as const;
+
 type Beat = { kind?: string; speaker?: string; text?: string };
 type Shot = {
   duration?: number; frame?: string;
@@ -2936,13 +3114,60 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
   const [pendingScope, setPendingScope] = useState<string | null>(null);
   const [versions, setVersions] = useState<NodeVersion[] | null>(null);
   const [editDraft, setEditDraft] = useState<Record<string, string>>({});
+  /* 大图 lightbox：hero 整图或四格三视图对应裁切；点空白/Esc 关闭 */
+  const [lightbox, setLightbox] = useState<
+    { src: string; caption: string; viewIndex: number | null } | null>(null);
+  const [selectedView, setSelectedView] = useState(0);
   const selectedId = selected?.id ?? null;
   const selectedTitle = selected?.title ?? "";
   useEffect(() => {
     setTitleDraft(selectedTitle);
     setCandidate(null); setQuote(null); setPendingScope(null);
     setVersions(null); setEditDraft({}); setInstruction("");
+    setLightbox(null); setSelectedView(0);
   }, [selectedId, selectedTitle]);
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setLightbox(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightbox]);
+
+  /* lightbox 全屏看图：点空白或 Esc 关闭；四格裁切可在图内切换并同步选中。
+     portal 到 body，避免抽屉 backdrop-filter/transform 把 fixed 困在抽屉内 */
+  const lightboxEl = lightbox ? createPortal(
+    <div className="insp-lightbox" role="dialog" aria-modal="true" aria-label={`${lightbox.caption}大图预览`}
+      onClick={(e) => { if (e.target === e.currentTarget) setLightbox(null); }}>
+      <button className="insp-lightbox-close" aria-label="关闭大图预览"
+        onClick={() => setLightbox(null)}>✕</button>
+      <figure className={`insp-lightbox-fig${lightbox.viewIndex !== null ? " crop" : ""}`}
+        onClick={(e) => { if (e.target === e.currentTarget) setLightbox(null); }}>
+        {lightbox.viewIndex !== null ? (
+          <span className={`insp-lightbox-crop${CHARACTER_VIEWS[lightbox.viewIndex].head ? " head" : ""}`}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={lightbox.src} alt={lightbox.caption} draggable={false}
+              style={{ transform: `translateX(${-CHARACTER_VIEWS[lightbox.viewIndex].x * 33.333}%)` }} />
+          </span>
+        ) : (
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img className="insp-lightbox-img" src={lightbox.src} alt={lightbox.caption} draggable={false} />
+        )}
+        <figcaption className="insp-lightbox-cap">{lightbox.caption}</figcaption>
+        {lightbox.viewIndex !== null && (
+          <span className="insp-lightbox-views">
+            {CHARACTER_VIEWS.map((v, i) => (
+              <button key={v.label} className={i === lightbox.viewIndex ? "sel" : ""}
+                aria-pressed={i === lightbox.viewIndex}
+                onClick={() => {
+                  setSelectedView(i);
+                  setLightbox({ ...lightbox, viewIndex: i,
+                    caption: `${selected?.title ?? ""} · ${v.label}` });
+                }}>{v.label}</button>
+            ))}
+          </span>
+        )}
+      </figure>
+    </div>, document.body) : null;
 
   if (selectedEdge && !selected) {
     const src = project.nodes.find((n) => n.id === selectedEdge.source);
@@ -2969,7 +3194,11 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
       <div>
         <div className="panel-h">资产详情</div>
         <div className="inspector-hero" style={{ marginBottom: 14 }}>
-          <div className="art" style={{ minHeight: 170 }}>
+          <div className="art insp-art-clickable" style={{ minHeight: 170 }} title="点击大图预览"
+            onClick={() => setLightbox({
+              src: heroForProject(project.title, project.meta.genre),
+              caption: `《${stripTitle(project.title)}》主视觉`, viewIndex: null,
+            })}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img className="hero-img cover" src={heroForProject(project.title, project.meta.genre)}
               alt={`《${stripTitle(project.title)}》主视觉`} draggable={false} />
@@ -2986,6 +3215,7 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
           拖动节点会自动避让重叠。
         </p>
         <div className="insp-keys">Delete 删除选中 · Ctrl/⌘+Z 撤销 · Shift+Z 重做 · 双击空白加节点 · 拖端口连线</div>
+        {lightboxEl}
       </div>
     );
   }
@@ -3100,8 +3330,12 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
 
   const desc = cleanText(nodeSummary(selected)) || TYPE_DESC[selected.type];
   const isAsset = ["character", "scene", "prop"].includes(selected.type);
+  const characterView = CHARACTER_VIEWS[selectedView] ?? CHARACTER_VIEWS[0];
+  const videoSrc = selected.type === "video" ? videoUrlOfNode(selected) : null;
   const heroCaption = selected.type === "character"
-    ? `锚点图 v${Number(d.anchorVersion ?? 2)} · 正面全身`
+    ? `锚点图 v${Number(d.anchorVersion ?? 2)} · ${characterView.label}`
+    : selected.type === "video"
+      ? (videoSrc ? "视频预览 · 点击播放/暂停" : "未生成视频")
     : selected.type === "scene" ? "空景锚点图"
     : selected.type === "prop" ? "白底锚点图"
     : cleanText(preview.caption).slice(0, 40);
@@ -3136,10 +3370,36 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
     <div className="inspector">
       {/* 1 大图叠标题：聚焦 / 锚点徽标 / 英文类型+图注 / 可改名标题 / 状态行 */}
       <div className="inspector-hero">
-        <div className="art insp-art">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className={`hero-img ${preview.fit}`} src={preview.image}
-            alt={`${selected.title}大图`} style={{ objectPosition: preview.position }} draggable={false} />
+        <div className="art insp-art insp-art-clickable"
+          title={selected.type === "video"
+            ? (videoSrc ? "点击播放/暂停" : "未生成视频")
+            : "点击全屏预览当前大图"}
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest("button, input, textarea, select, a")) return;
+            if (selected.type === "video") return; // 视频区由 VideoPreview 播放/暂停，不开 lightbox
+            setLightbox({
+              src: preview.image,
+              caption: `${selected.title} · ${heroCaption}`,
+              viewIndex: selected.type === "character" ? selectedView : null,
+            });
+          }}>
+          {selected.type === "character" ? (
+            /* 上方大图显示四格中当前选中的那张裁切图，点小图切换、点大图全屏当前图 */
+            <span className={`insp-hero-crop${characterView.head ? " head" : ""}`}
+              aria-label={`${selected.title}${characterView.label}大图`}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={preview.image} alt={`${selected.title}${characterView.label}`}
+                draggable={false}
+                style={{ transform: `translateX(${-characterView.x * 33.333}%)` }} />
+            </span>
+          ) : selected.type === "video" ? (
+            <VideoPreview src={videoSrc} poster={preview.image}
+              title={selected.title} variant="inspector" />
+          ) : (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img className={`hero-img ${preview.fit}`} src={preview.image}
+              alt={`${selected.title}大图`} style={{ objectPosition: preview.position }} draggable={false} />
+          )}
           <div className="art-shade" />
           <div className="insp-hero-top">
             <button className="insp-focus" title="聚焦到画布上的这个节点" onClick={onFocus}>聚焦</button>
@@ -3174,13 +3434,18 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
       {/* 2 角色四格三视图 */}
       {selected.type === "character" && (
         <div className="insp-views4">
-          {([
-            { label: "正面全身", x: 0, head: false, sel: true },
-            { label: "正脸大头照", x: 0, head: true, sel: false },
-            { label: "90°侧面", x: 1, head: false, sel: false },
-            { label: "背面", x: 2, head: false, sel: false },
-          ] as const).map((v) => (
-            <figure key={v.label} className={`insp-view-cell${v.sel ? " sel" : ""}${v.head ? " head" : ""}`}>
+          {CHARACTER_VIEWS.map((v, i) => (
+            <figure key={v.label} role="button" tabIndex={0}
+              aria-pressed={i === selectedView}
+              aria-label={`${selected.title}${v.label}，点击在上方大图显示`}
+              title={`${v.label} · 点击在上方大图显示`}
+              className={`insp-view-cell${i === selectedView ? " sel" : ""}${v.head ? " head" : ""}`}
+              onClick={() => setSelectedView(i)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" && e.key !== " ") return;
+                e.preventDefault();
+                setSelectedView(i);
+              }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={preview.image} alt={`${selected.title}${v.label}`} draggable={false}
                 style={{ transform: `translateX(${-v.x * 33.333}%)` }} />
@@ -3419,6 +3684,10 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
       {selected.type === "video" && (
         <div className="field-group">
           <h5>视频参数</h5>
+          <div className="field-row"><span className="fk">预览</span>
+            <span className="fv">{videoSrc
+              ? "可播放 · 点击上方大图或播放按钮播放/暂停（当前启用 Take）"
+              : "未生成视频 · 批准报价生成后，上方大图与节点卡可点击播放"}</span></div>
           <div className="field-row"><span className="fk">时长</span><span className="fv">{num("duration") ?? "—"}s</span></div>
           <div className="field-row"><span className="fk">画幅</span><span className="fv">{str("aspect") || project.meta.aspect}</span></div>
           <div className="field-row"><span className="fk">模型</span>
@@ -3652,6 +3921,7 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
       <div className="insp-keys">
         Delete 删除选中 · Ctrl/⌘+Z 撤销 · Shift+Z 重做 · 双击空白加节点 · 拖端口连线 · 滚轮缩放 · 中键平移
       </div>
+      {lightboxEl}
     </div>
   );
 }

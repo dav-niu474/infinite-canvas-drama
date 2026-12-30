@@ -1,4 +1,4 @@
-import { demoProject } from "../demo";
+import { changanDemoProject, DEFAULT_PROVIDERS } from "../showcase";
 import { resolveStorage, __resetStorageForTests } from "./storage";
 export { dataDir, dbFilePath } from "./storage";
 import { withDefaultSourceTags } from "../source-tags";
@@ -19,7 +19,7 @@ import {
  * - 默认 file：ICD_DATA_DIR/db.json 原子写；Workers 上用 kv/d1，memory 仅降级演示。
  * - 内存缓存 + 串行写队列，updateDb 内抛错回滚。
  * - providerSecrets 只存服务端存储，任何响应都经 sanitize 脱敏（apiKey="" + hasKey）。
- * - 空库时种子载入 demo 项目；加载时把 running 任务标 failed(interrupted, retryable)。
+ * - 空库时种子载入案例项目《长安夜行人》；加载时把 running 任务标 failed(interrupted, retryable)。
  */
 
 export interface ProviderSecret {
@@ -133,7 +133,7 @@ export function normalizeNode(raw: any, fallbackIndex = 0): CanvasNode {
 }
 
 export function defaultProviders(): ProviderConfig[] {
-  return demoProject().providers.map((p) => ({ ...p, apiKey: "" }));
+  return DEFAULT_PROVIDERS.map((p) => ({ ...p, apiKey: "" }));
 }
 
 const DEFAULT_GATES: Project["confirmGates"] = [
@@ -196,12 +196,13 @@ export function blankProject(input: { title?: string; meta?: Partial<Project["me
 }
 
 /**
- * 给新用户种一份自己的演示项目《渡口》完整副本（新 id、ownerId=该用户）。
- * 种子演示 demo-dukou 只归首个管理员，后续用户靠这份副本进门即有完整实例数据，
+ * 给新用户种一份自己的案例项目《长安夜行人》完整副本（新 id、ownerId=该用户）。
+ * 每位新用户只有一个案例项目，就是这一份；不再种《渡口》。
+ * 空库种子 demo-changan 只归首个管理员，后续用户靠这份副本进门即有完整实例数据，
  * 与他人副本互不影响（节点 id 相同无妨，访问校验按项目归属判定）。
  */
 export function seedDemoProjectForUser(db: Db, userId: string): Project {
-  const demo = normalizeProject({ ...demoProject(), id: uid("project"), ownerId: userId });
+  const demo = normalizeProject({ ...changanDemoProject(), id: uid("project"), ownerId: userId });
   db.projects.push(demo);
   return demo;
 }
@@ -287,7 +288,7 @@ async function writeAtomic(db: Db): Promise<void> {
 }
 
 function seedDb(): Db {
-  const demo = normalizeProject(demoProject());
+  const demo = normalizeProject(changanDemoProject("demo-changan"));
   return { users: [], projects: [demo], tasks: [], providerSecrets: {}, providerInstances: [], routing: defaultRouting(), usageEvents: [], promptTemplates: {}, engineConfig: { ...DEFAULT_ENGINE_CONFIG } };
 }
 

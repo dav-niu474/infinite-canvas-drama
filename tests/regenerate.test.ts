@@ -30,7 +30,7 @@ async function data(res: Response, status = 200): Promise<any> {
   expect(res.status, JSON.stringify(body)).toBe(status);
   return body.data;
 }
-const PID = "demo-dukou";
+const PID = "demo-changan";
 
 beforeAll(async () => {
   dataDir = mkdtempSync(path.join(tmpdir(), "icd-regen-test-"));

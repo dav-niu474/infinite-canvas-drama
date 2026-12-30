@@ -82,9 +82,10 @@ describe("数据层 + 任务系统 + REST API", () => {
     const health = await data(await healthGET());
     expect(health.status).toBe("ok");
     const projects = await data(await projectsGET(req("GET", "/api/projects")));
-    const demo = projects.find((p: any) => p.id === "demo-dukou");
+    const demo = projects.find((p: any) => p.id === "demo-changan");
     expect(demo).toBeTruthy();
-    expect(demo.episodes).toHaveLength(60);
+    expect(demo.title).toContain("长安夜行人");
+    expect(demo.episodes).toHaveLength(12);
     expect(demo.episodes[0].id).toBe("ep1");
     expect(demo.episodes[0].nodeIds).toHaveLength(demo.nodes.length);
     expect(demo.episodes[1].status).toBe("empty");
@@ -352,11 +353,11 @@ describe("数据层 + 任务系统 + REST API", () => {
     expect(imported.nodes.length).toBe(pkg.project.nodes.length);
     expect(imported.episodes.length).toBeGreaterThan(0);
 
-    const srtRes = await srtGET(req("GET", "/api/projects/demo-dukou/export/srt"), ctx({ id: "demo-dukou" }));
+    const srtRes = await srtGET(req("GET", "/api/projects/demo-changan/export/srt"), ctx({ id: "demo-changan" }));
     expect(srtRes.status).toBe(200);
     const srt = await srtRes.text();
     expect(srt).toContain("-->");
-    expect(srt).toContain("老周，今夜还渡吗？");
+    expect(srt).toContain("这牌子……不该在死人手里。");
   });
 
   it("断线恢复：重启后 running 任务标 failed(interrupted, retryable)，数据不丢", async () => {

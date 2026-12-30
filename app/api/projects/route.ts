@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   return handle(async () => {
     const user = await requireUser(req);
-    // 存量账号自愈：从未种过演示且名下无项目时补种《渡口》副本，卡片与数据一致
+    // 存量账号自愈：从未种过演示且名下无项目时补种《长安夜行人》副本，卡片与数据一致
     await ensureUserDemoProject(user.id);
     return ok(await listProjects(user.id));
   });
