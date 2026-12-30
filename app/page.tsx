@@ -17,6 +17,7 @@ import {
   type CanvasNode, type Episode, type GateResult, type LaneId, type NodeType, type NodeVersion,
   type Quote, type RefRole,
 } from "@/lib/types";
+import { Brand } from "@/components/brand";
 import { StagingEditor } from "@/components/staging-editor";
 import { SourceTagList } from "@/components/source-tags";
 import { collectSourceTags, sourceTagsOf, withDefaultSourceTags } from "@/lib/source-tags";
@@ -1358,7 +1359,7 @@ export default function Page() {
     return (
       <main style={{ height: "100vh", display: "grid", placeItems: "center", padding: 24 }}>
         <div style={{ maxWidth: 560, textAlign: "center" }}>
-          <h1 style={{ fontSize: 22, letterSpacing: 3 }}>无限画布<em className="gold" style={{ fontStyle: "normal" }}>短剧台</em></h1>
+          <div style={{ display: "flex", justifyContent: "center" }}><Brand large /></div>
           {loading
             ? <p className="muted">正在连接服务接口（GET /api/projects）…</p>
             : (
@@ -1383,8 +1384,8 @@ export default function Page() {
     <main className={`shell view-${view}${guideActive ? " guide-active" : ""}`}>
       <header className="topbar">
         <div>
-          <div className="brand">无限画布<em>短剧台</em></div>
-          <div className="sub">小说 → 短剧一站式生产 · 真实供应商生成，未配置明确引导</div>
+          <Brand />
+          <div className="sub">无限画布短剧台 · 小说 → 短剧一站式生产</div>
         </div>
         <nav className="top-nav">
           <button className={view === "home" ? "primary" : "ghost"} onClick={() => setView("home")}>片单首页</button>

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, ApiError, type AuthUser } from "@/lib/api-client";
+import { Brand } from "@/components/brand";
 
 /** 账号页：改自己的密码；管理员可分配新账号并查看用户列表。与供应商页同款视觉。 */
 export default function AccountPage() {
@@ -24,8 +25,8 @@ export default function AccountPage() {
     <div className="shell">
       <div className="topbar">
         <div>
-          <div className="brand">账号<em>管理</em></div>
-          <div className="sub">改密与账号分配 · 邮箱/GitHub/Google 均可注册登录</div>
+          <Brand />
+          <div className="sub">账号管理 · 改密与账号分配</div>
         </div>
         <div className="spacer" />
         <a href="/"><button>← 回画布</button></a>

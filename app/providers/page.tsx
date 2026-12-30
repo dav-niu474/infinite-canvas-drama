@@ -9,6 +9,7 @@ import {
   api, type ProviderInstance, type ProviderModel, type ProviderTemplate, type Purpose,
   type AuthUser, type RoutingConfig, type TestResult, type UsageReport, type PromptTemplateInfo, type EngineInfo,
 } from "@/lib/api-client";
+import { Brand } from "@/components/brand";
 
 const PURPOSE_LABEL: Record<Purpose, string> = {
   text: "文本 · 大纲/剧本", image: "生图 · 锚点三视图", video: "视频生成", voice: "配音 TTS",
@@ -174,8 +175,8 @@ export default function ProvidersPage() {
     <div className="shell">
       <div className="topbar">
         <div>
-          <div className="brand">供应商<em>配置中心</em></div>
-          <div className="sub">一个供应商配置一次 · Key 只存服务端不回显</div>
+          <Brand />
+          <div className="sub">供应商配置中心 · 一个供应商配置一次</div>
         </div>
         <div className="spacer" />
         <a href="/"><button>← 回画布</button></a>

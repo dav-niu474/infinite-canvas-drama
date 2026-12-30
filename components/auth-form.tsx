@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api-client";
+import { Brand } from "@/components/brand";
 
 const GithubIcon = () => (
   <svg viewBox="0 0 16 16" width="17" height="17" fill="currentColor" aria-hidden="true">
@@ -68,8 +69,8 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         <div className="s">一封没寄出的信，牵着两个人走过半生 · 领衔主演 沈青禾 · 陆则明</div>
       </div>
       <form className="auth-card" onSubmit={submit}>
-        <div className="brand">无限画布<em>短剧台</em></div>
-        <div className="sub">小说 → 短剧一站式生产</div>
+        <Brand large />
+        <div className="sub">无限画布短剧台 · 小说 → 短剧一站式生产</div>
         <h1>{mode === "register" ? "注册账号" : "登录"}</h1>
         {mode === "register" && !hasUsers && (
           <p className="auth-note">你是首个用户：注册后成为管理员，演示项目《渡口》归你所有。</p>

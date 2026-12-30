@@ -59,9 +59,22 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--g
   border-bottom: 1px solid var(--line-soft);
   background: var(--glass-strong); backdrop-filter: blur(14px) saturate(1.2);
 }
-.topbar .brand { font-family: var(--serif); font-size: 21px; font-weight: 800; letter-spacing: 4px; }
-.topbar .brand em { color: var(--gold); font-style: normal; }
-.topbar .sub { color: var(--muted); font-size: 11px; letter-spacing: 2px; margin-top: 2px; }
+/* 品牌锁定组合：logo + duanjuai 字标（components/brand.tsx） */
+.brand-lockup { display: inline-flex; align-items: center; gap: 11px; }
+.brand-logo {
+  width: 36px; height: 36px; flex: none; border-radius: 22%;
+  border: 1px solid rgba(216, 178, 94, .28);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+}
+.brand-wordmark {
+  font-family: Georgia, "Times New Roman", var(--serif);
+  font-size: 23px; font-weight: 700; letter-spacing: .5px; line-height: 1; white-space: nowrap;
+}
+.brand-wordmark em { color: var(--gold); font-style: normal; }
+.brand-lockup.large { gap: 14px; }
+.brand-lockup.large .brand-logo { width: 54px; height: 54px; }
+.brand-lockup.large .brand-wordmark { font-size: 34px; }
+.topbar .sub { color: var(--muted); font-size: 11px; letter-spacing: 2px; margin: 3px 0 0 47px; }
 .spacer { flex: 1; }
 .banner-error {
   padding: 9px 28px; font-size: 13px; display: flex; gap: 10px; align-items: center;
@@ -563,9 +576,7 @@ pre.prompt {
   border: 1px solid rgba(216, 178, 94, .32); border-radius: 20px;
   padding: 38px 36px 30px; box-shadow: 0 30px 72px rgba(0, 0, 0, .62);
 }
-.auth-card .brand { font-family: var(--serif); font-size: 24px; font-weight: 800; letter-spacing: 4px; }
-.auth-card .brand em { color: var(--gold); font-style: normal; }
-.auth-card .sub { color: var(--muted); font-size: 12px; letter-spacing: 2px; margin-top: 5px; }
+.auth-card .sub { color: var(--muted); font-size: 12px; letter-spacing: 2px; margin: 7px 0 0 68px; }
 .auth-card h1 { font-size: 18px; margin: 28px 0 6px; letter-spacing: 2px; }
 .auth-card label { display: block; margin-top: 17px; font-size: 13px; color: var(--muted); letter-spacing: 1px; }
 .auth-card input { display: block; width: 100%; margin-top: 8px; background: rgba(12, 13, 18, .72); }
@@ -804,7 +815,7 @@ pre.prompt {
 /* ---------- 画布页与 Muse 体验版对齐：单行顶栏 / 纵深 / 玻璃工具 ---------- */
 .view-canvas .topbar { flex-wrap: nowrap; padding: 10px 22px; gap: 12px; overflow-x: auto; scrollbar-width: none; }
 .view-canvas .topbar::-webkit-scrollbar { display: none; }
-.view-canvas .topbar .brand { font-size: 19px; letter-spacing: 3px; white-space: nowrap; }
+.view-canvas .topbar .brand-wordmark { font-size: 20px; }
 .view-canvas .topbar .sub { white-space: nowrap; }
 .top-nav {
   display: flex; gap: 2px; margin-left: 14px; padding: 3px; flex: none;
@@ -977,7 +988,8 @@ pre.prompt {
 @media (max-width: 1180px) { .auth-poster-title { display: none; } }
 @media (max-width: 860px) {
   .topbar { padding: 11px 16px; gap: 9px; }
-  .topbar .brand { font-size: 18px; letter-spacing: 3px; }
+  .topbar .brand-logo { width: 32px; height: 32px; }
+  .topbar .brand-wordmark { font-size: 20px; }
   .topbar .sub { display: none; }
   .notice-bar { padding: 6px 16px; }
   .poster-grid { grid-template-columns: repeat(auto-fill, minmax(min(268px, 100%), 1fr)); gap: 18px; }

@@ -69,17 +69,16 @@ beforeAll(async () => {
   process.env.ICD_DATA_DIR = dataDir;
   process.env.SESSION_SECRET = "test-session-secret";
   delete process.env.ICD_ALLOW_REGISTER;
-  delete process.env.GITHUB_CLIENT_ID;
-  delete process.env.GITHUB_CLIENT_SECRET;
-  delete process.env.GOOGLE_CLIENT_ID;
-  delete process.env.GOOGLE_CLIENT_SECRET;
+  for (const k of ["OAUTH_GITHUB_CLIENT_ID", "OAUTH_GITHUB_CLIENT_SECRET", "OAUTH_GOOGLE_CLIENT_ID", "OAUTH_GOOGLE_CLIENT_SECRET",
+    "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]) delete process.env[k];
   await __resetStoreForTests();
 });
 afterAll(async () => {
   vi.unstubAllGlobals();
   await __resetStoreForTests();
   delete process.env.ICD_DATA_DIR;
-  for (const k of ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]) {
+  for (const k of ["OAUTH_GITHUB_CLIENT_ID", "OAUTH_GITHUB_CLIENT_SECRET", "OAUTH_GOOGLE_CLIENT_ID", "OAUTH_GOOGLE_CLIENT_SECRET",
+    "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]) {
     delete process.env[k];
   }
   rmSync(dataDir, { recursive: true, force: true });
@@ -127,10 +126,10 @@ describe("邮箱注册/登录", () => {
 
 describe("GitHub / Google 一键登录注册", () => {
   beforeAll(() => {
-    process.env.GITHUB_CLIENT_ID = "gh-client";
-    process.env.GITHUB_CLIENT_SECRET = "gh-secret";
-    process.env.GOOGLE_CLIENT_ID = "g-client";
-    process.env.GOOGLE_CLIENT_SECRET = "g-secret";
+    process.env.OAUTH_GITHUB_CLIENT_ID = "gh-client";
+    process.env.OAUTH_GITHUB_CLIENT_SECRET = "gh-secret";
+    process.env.OAUTH_GOOGLE_CLIENT_ID = "g-client";
+    process.env.OAUTH_GOOGLE_CLIENT_SECRET = "g-secret";
     mockUpstream();
   });
 
