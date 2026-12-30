@@ -1083,7 +1083,7 @@ export default function Page() {
     ? editorNode.takes[editorNode.activeTakeIndex] : undefined;
 
   return (
-    <main className={`shell view-${view}`}>
+    <main className={`shell view-${view}${guideActive ? " guide-active" : ""}`}>
       <header className="topbar">
         <div>
           <div className="brand">无限画布<em>短剧台</em></div>
@@ -1128,7 +1128,7 @@ export default function Page() {
         </div>
       )}
       <div className="notice-bar">
-        <span className="notice">{busy ? `${busy}中… ` : ""}{notice}</span>
+        <span className="notice" title={notice}>{busy ? `${busy}中… ` : ""}{notice}</span>
       </div>
 
       {/* ---------- 项目首页片单 ---------- */}
@@ -1157,6 +1157,9 @@ export default function Page() {
                     <img className="poster-img" src={posterForProject(p.title, p.meta.genre)}
                       alt={`《${stripTitle(p.title)}》海报`} draggable={false} />
                     <div className="poster-shade" />
+                    <button className="poster-delete" title="删除项目" aria-label={`删除《${stripTitle(p.title)}》`}
+                      disabled={!!busy || offline}
+                      onClick={(e) => { e.stopPropagation(); void deleteProjectById(p); }}>✕</button>
                     <div className="genre-line">
                       <span className="tag">{p.meta.genre || "短剧"}</span>
                       <span className="tag plain">{p.meta.aspect} · {p.meta.episodes} 集</span>
@@ -1174,18 +1177,16 @@ export default function Page() {
                       <span>{prog.totalEpisodes} 集 · 进度 {prog.percent}%</span>
                       <span>已花 ¥{prog.spent.toFixed(2)} / 预算 ¥{prog.budget}</span>
                     </div>
-                    <div className="meta-line">
-                      <span className="note">{isDemoCase(p) ? "演示案例 · 需配置供应商生成" : "模板初稿 · 配置供应商后真实生成"}</span>
-                      <button className="ghost danger" style={{ padding: "2px 8px" }} disabled={!!busy || offline}
-                        onClick={(e) => { e.stopPropagation(); void deleteProjectById(p); }}>删除</button>
-                    </div>
-                    <div className="btn-row" style={{ marginTop: 10 }}>
-                      <button className="primary" style={{ flex: 1 }}
+                    <div className="poster-actions">
+                      <button className="poster-act primary-act"
                         onClick={(e) => { e.stopPropagation(); void openProject(p.id, "outline"); }}>企划案</button>
-                      <button style={{ flex: 1 }}
-                        onClick={(e) => { e.stopPropagation(); void openProject(p.id, "episodes"); }}>分集生产</button>
-                      <button style={{ flex: 1 }}
+                      <span className="poster-act-sep" />
+                      <button className="poster-act"
+                        onClick={(e) => { e.stopPropagation(); void openProject(p.id, "episodes"); }}>分集</button>
+                      <span className="poster-act-sep" />
+                      <button className="poster-act"
                         onClick={(e) => { e.stopPropagation(); void openProject(p.id, "canvas"); }}>画布</button>
+                      {isDemoCase(p) && <span className="note" style={{ marginLeft: "auto" }}>演示案例</span>}
                     </div>
                   </div>
                 </article>
@@ -1223,9 +1224,6 @@ export default function Page() {
             <div className="btn-row" style={{ marginTop: 26 }}>
               <button className="primary" onClick={() => enterCanvas(episodes[0])}>进入画布制作</button>
               <button onClick={() => setView("outline")}>企划案</button>
-              <button disabled={offline} onClick={() => void exportFile("json").catch((e) => showError(e, "导出失败"))}>导出项目 JSON</button>
-              <button disabled={offline} onClick={() => void exportFile("srt").catch((e) => showError(e, "导出失败"))}>导出字幕 SRT</button>
-              <button className="danger" disabled={!!busy || offline} onClick={() => void deleteProjectById(project)}>删除项目</button>
             </div>
             </div>
           </div>
@@ -1238,7 +1236,9 @@ export default function Page() {
             <span>过期节点 {project.nodes.filter((n) => n.status === "stale").length} 个</span>
             <span className="gold">已花 ¥{spent.toFixed(2)} / 预算 ¥{project.meta.budget}</span>
             <span className="spacer" />
-            <button onClick={() => setView("outline")}>企划案（定方向）→</button>
+            <button className="ghost" disabled={offline} onClick={() => void exportFile("json").catch((e) => showError(e, "导出失败"))}>导出 JSON</button>
+            <button className="ghost" disabled={offline} onClick={() => void exportFile("srt").catch((e) => showError(e, "导出失败"))}>导出 SRT</button>
+            <button className="ghost danger" disabled={!!busy || offline} onClick={() => void deleteProjectById(project)}>删除项目</button>
           </div>
           <div className="ep-grid">
             {episodes.map((e) => {
@@ -1254,6 +1254,7 @@ export default function Page() {
                 <div className="ep-thumb">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={frameImage(String(((e.index - 1) % 3) + 1))}
+                    style={{ objectPosition: `center ${18 + ((e.index * 13) % 46)}%` }}
                     alt={`第 ${e.index} 集剧照`} draggable={false} loading="lazy" />
                 </div>
                 <div className="ep-body">
@@ -1350,7 +1351,7 @@ export default function Page() {
             </details>
 
             <details className="side-details">
-              <summary>供应商状态（BYOK）</summary>
+              <summary>供应商状态</summary>
               {providers.length === 0 && <div className="muted">尚未配置供应商。</div>}
               {providers.map((pr) => (
                 <div key={pr.id} className="provider-line">
@@ -1489,7 +1490,9 @@ export default function Page() {
                 ))}
               </>
             )}
-            <div className="panel-h">生成任务（服务端持久化，可断线恢复）</div>
+            <details className="side-details" open={tasks.some((t) => t.status === "running" || t.status === "failed")}>
+              <summary>生成任务{tasks.length ? ` · ${tasks.length}` : ""}</summary>
+              <div style={{ marginTop: 12 }}>
             {tasks.length === 0 ? <div className="muted">{offline ? "离线缓存不含任务状态" : "暂无任务"}</div> :
               [...tasks].reverse().slice(0, 10).map((t) => (
                 <div key={t.id} style={{ marginBottom: 7 }}>
@@ -1509,11 +1512,17 @@ export default function Page() {
                   )}
                 </div>
               ))}
-            <div className="panel-h">用量账（逐笔，服务端账本）</div>
+              </div>
+            </details>
+            <details className="side-details">
+              <summary>用量账{(ledger?.entries ?? project.ledger).length ? ` · ${(ledger?.entries ?? project.ledger).length} 笔` : ""}</summary>
+              <div style={{ marginTop: 12 }}>
             {(ledger?.entries ?? project.ledger).length === 0 ? <div className="muted">暂无扣费</div> :
               (ledger?.entries ?? project.ledger).map((l) => (
                 <div key={l.id} className="quote-line"><span>{l.note}</span><span>¥{l.amount.toFixed(2)}</span></div>
               ))}
+              </div>
+            </details>
           </aside>
         </section>
       )}
@@ -1777,7 +1786,8 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
   );
 
   const regenBlock = (s: PitchSection) => (
-    <div className="pitch-regen">
+    <details className="pitch-regen">
+      <summary>批注与局部重生成{(notes[s.id] ?? []).length ? ` · 批注 ${(notes[s.id] ?? []).length}` : ""}</summary>
       <div className="pitch-regen-row">
         <input placeholder={`给「${s.label}」的修改意见（可空，如：爽点再狠一点）`}
           value={instructions[s.id] ?? ""} disabled={offline}
@@ -1817,7 +1827,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
       {(notes[s.id] ?? []).map((n, i) => (
         <div key={i} className="pitch-note">批注 · {new Date(n.at).toLocaleString()}：{n.text}</div>
       ))}
-    </div>
+    </details>
   );
 
   const W = 980, H = 260, PAD = 40;
@@ -1946,7 +1956,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
               <img src={heroForProject(project.title, project.meta.genre)} alt="主场景空景" draggable={false} loading="lazy" />
             </div>
             <div className="cap"><span className="tag plain">主场景</span> <b>视觉锚点</b>
-              <p>{project.meta.style} · 全剧场景一致性以此空景为准，生成走 BYOK 时同图作参考。</p></div>
+              <p>{project.meta.style} · 全剧场景一致性以此空景为准，真实生成时同图作参考。</p></div>
           </div>
           {(d.hook || d.suspense) ? (
             <div className="field-group"><h5>第 1 集钩子与悬念</h5>
@@ -2086,6 +2096,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
                   <div className="ep-thumb">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={frameImage(String(((c.index - 1) % 3) + 1))}
+                      style={{ objectPosition: `center ${18 + ((c.index * 13) % 46)}%` }}
                       alt={`第 ${c.index} 集剧照`} draggable={false} loading="lazy" />
                   </div>
                   <div className="ep-body">
@@ -2136,7 +2147,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
                     </div>
                     <span className="gold">{a.share}%</span>
                   </div>
-                  <div className="note">资产预算占比 · 预估 ¥{a.estCost.toFixed(2)}（示意价）</div>
+                  <div className="note">资产预算占比 · 预估 ¥{a.estCost.toFixed(2)}（预估）</div>
                 </div>
               </div>
             ))}
@@ -2149,7 +2160,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
             </div>
           )}
           <div className="note" style={{ marginTop: 14 }}>
-            海报视觉：{pal.label} · 资产图为演示视觉资产，真实生成走 BYOK 图像供应商时以锚点图为准；成本占比按角色/场景/道具权重估算。
+            海报视觉：{pal.label} · 资产图为演示视觉资产，真实生成时以锚点图为准；成本占比按角色/场景/道具权重估算。
           </div>
           {regenBlock(PITCH_SECTIONS[4])}
         </article>
@@ -2226,7 +2237,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
               <p>已过期节点 {impact.staleNodes.length} 个（{impact.staleNodes.slice(0, 6).map((n) => n.title).join("、")}
                 {impact.staleNodes.length > 6 ? "…" : ""}）
                 {impact.affectedEpisodes.length ? `；受影响集：第 ${impact.affectedEpisodes.join("、")} 集` : ""}
-                ；重跑预估 ¥{impact.rerunEstimate.toFixed(2)}（示意价，只重跑受影响批）。</p>
+                ；重跑预估 ¥{impact.rerunEstimate.toFixed(2)}（预估，只重跑受影响批）。</p>
             </div>
           )}
           <div className="btn-row" style={{ marginTop: 18 }}>
@@ -2425,7 +2436,7 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
   return (
     <div>
       <div className="inspector-hero">
-        <div className="art">
+        <div className={`art${preview.fit === "contain" ? " contain-art" : ""}`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img className={`hero-img ${preview.fit}`} src={preview.image}
             alt={`${selected.title}大图`} style={{ objectPosition: preview.position }} draggable={false} />
@@ -2460,7 +2471,7 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
       </div>
 
       <div className="field-group">
-        <h5>设定字段（只读）</h5>
+        <h5>设定详情</h5>
         {entries.length === 0 && <div className="muted">暂无字段</div>}
         {entries.map(([k, v]) => (
           <div key={k} className="field-row">

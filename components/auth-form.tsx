@@ -67,7 +67,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         </button>
         <div className="auth-switch">
           {mode === "login"
-            ? <>还没有账号？<a href="/register">注册</a></>
+            ? (allowRegister || !hasUsers
+              ? <>还没有账号？<a href="/register">注册</a></>
+              : <>账号由管理员分配</>)
             : <>已有账号？<a href="/login">登录</a></>}
         </div>
       </form>

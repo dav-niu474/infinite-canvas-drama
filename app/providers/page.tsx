@@ -173,8 +173,10 @@ export default function ProvidersPage() {
   return (
     <div className="shell">
       <div className="topbar">
-        <div className="brand">供应商<em>配置中心</em></div>
-        <div className="sub">一个供应商配置一次 · Key 只存服务端不回显</div>
+        <div>
+          <div className="brand">供应商<em>配置中心</em></div>
+          <div className="sub">一个供应商配置一次 · Key 只存服务端不回显</div>
+        </div>
         <div className="spacer" />
         <a href="/"><button>← 回画布</button></a>
         {me && (
@@ -482,7 +484,7 @@ export default function ProvidersPage() {
               <button disabled={!!busy} onClick={() => void run("调整并发", async () => {
                 await api.setEngine({ globalConcurrency: engine.config.globalConcurrency >= 8 ? 2 : engine.config.globalConcurrency * 2 });
                 return "全局并发已调整";
-              })}>切换并发</button>
+              })}>调整并发</button>
             </div>
           )}
           {prompts.map((p) => (

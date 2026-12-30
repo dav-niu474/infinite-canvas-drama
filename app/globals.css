@@ -892,3 +892,96 @@ pre.prompt {
   .view-canvas .topbar .sub { display: none; }
   .canvas-stage { min-height: 62vh; }
 }
+
+/* ---------- 2026-12-30 逐页自检对齐修复 ---------- */
+/* 通知条全站单行细条，不占版面 */
+.notice-bar {
+  padding: 6px 28px; border-bottom: 1px solid var(--line-soft);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px;
+}
+.notice-bar .notice { font-size: 12.5px; }
+/* 片单：海报删除角标（hover 显形）+ 底部细线动作行，替代三按钮排 */
+.poster-delete {
+  position: absolute; z-index: 3; top: 12px; right: 12px; width: 30px; height: 30px;
+  padding: 0; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(8,9,13,.55); border: 1px solid rgba(240,234,217,.25);
+  color: rgba(243,234,216,.9); opacity: 0; transition: opacity .18s, border-color .18s, color .18s;
+  backdrop-filter: blur(6px);
+}
+.poster-card:hover .poster-delete, .poster-delete:focus-visible { opacity: 1; }
+.poster-delete:hover { border-color: var(--err); color: var(--err); }
+.poster .genre-line { right: 52px; }
+.poster-actions {
+  display: flex; align-items: center; gap: 4px; margin-top: 14px;
+  padding-top: 13px; border-top: 1px solid var(--line-soft);
+}
+.poster-act {
+  border: none; background: transparent; padding: 4px 8px; letter-spacing: 2px;
+  color: var(--muted); font-size: 13px; border-radius: 8px;
+}
+.poster-act:hover { color: var(--gold-bright); background: var(--gold-soft); }
+.poster-act.primary-act { color: var(--gold-bright); font-weight: 700; padding-left: 0; }
+.poster-act-sep { width: 1px; height: 14px; background: var(--line); }
+/* 长片名不溢出 */
+.poster .big-title { font-size: clamp(30px, 3.4vw, 42px); letter-spacing: .14em; word-break: normal; overflow-wrap: anywhere; }
+.hero .big-title { font-size: clamp(36px, 5vw, 60px); letter-spacing: .16em; overflow-wrap: anywhere; }
+.pitch-title { font-size: clamp(40px, 6.4vw, 78px); letter-spacing: .18em; overflow-wrap: anywhere; }
+/* 企划案批注/重生成折叠，页面保持干净 */
+.pitch-regen summary {
+  cursor: pointer; list-style: none; font-size: 12.5px; letter-spacing: 3px; color: var(--muted);
+  padding: 4px 0 14px;
+}
+.pitch-regen summary::-webkit-details-marker { display: none; }
+.pitch-regen summary::after { content: "＋"; float: right; color: var(--gold-dim); }
+.pitch-regen[open] summary::after { content: "－"; }
+.pitch-regen summary:hover { color: var(--gold-bright); }
+/* 检查器三视图：整图在上、标题在下，不压下半身 */
+.inspector-hero .art.contain-art {
+  flex-direction: column; align-items: stretch; min-height: 0; background: #26282e;
+}
+.inspector-hero .art.contain-art img.hero-img {
+  position: static; width: 100%; height: auto; aspect-ratio: 900 / 460; object-fit: contain;
+}
+.inspector-hero .art.contain-art .art-shade { display: none; }
+.inspector-hero .art.contain-art .art-copy {
+  background: linear-gradient(180deg, #1d2029, #171a22); padding: 15px 18px 16px;
+}
+/* 引导卡激活时藏小地图，避免叠压 */
+.guide-active .react-flow__minimap { display: none; }
+/* 账号页 */
+.account-page { max-width: 920px; }
+.account-panel { padding: 26px 28px; }
+.account-user-row {
+  display: flex; align-items: center; gap: 15px; padding: 13px 0;
+  border-top: 1px solid var(--line-soft);
+}
+.account-user-row:first-child { border-top: none; padding-top: 2px; }
+.account-user-name { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.account-user-name b { font-family: var(--serif); letter-spacing: 2px; font-size: 16px; }
+.account-user-name span { color: var(--faint); font-size: 12px; }
+/* 供应商网格/路由防溢出 */
+.prov-grid { grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); }
+.prov-route { grid-template-columns: minmax(200px, 240px) 120px 1fr 1fr 1fr; }
+@media (max-width: 1180px) { .auth-poster-title { display: none; } }
+@media (max-width: 860px) {
+  .topbar { padding: 11px 16px; gap: 9px; }
+  .topbar .brand { font-size: 18px; letter-spacing: 3px; }
+  .topbar .sub { display: none; }
+  .notice-bar { padding: 6px 16px; }
+  .poster-grid { grid-template-columns: repeat(auto-fill, minmax(min(268px, 100%), 1fr)); gap: 18px; }
+  .ep-grid { grid-template-columns: repeat(auto-fill, minmax(min(308px, 100%), 1fr)); }
+  .char-grid { grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
+  .pitch-two-col { grid-template-columns: 1fr; }
+  .pitch-pager .page-dots { display: none; }
+  .pitch-pager { padding: 12px 16px; }
+  .form-grid { grid-template-columns: 1fr; }
+  .cover-preview { flex-direction: column; align-items: flex-start; }
+  .prov-route { grid-template-columns: 1fr; gap: 14px; }
+  .prov-hero h1 { font-size: 32px; letter-spacing: 5px; }
+  /* 画布移动端：画布在前，左右栏在后整页滚动 */
+  .shell:has(> .canvas-layout) { height: auto; min-height: 100dvh; overflow: visible; }
+  .canvas-layout { display: flex; flex-direction: column; overflow: visible; }
+  .canvas-stage { order: -1; min-height: 64vh; flex: none; }
+  .side-panel { overflow: visible; }
+  .guide-card { right: 14px; left: 14px; bottom: 14px; width: auto; }
+}
