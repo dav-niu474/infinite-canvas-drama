@@ -96,6 +96,9 @@ export function buildNodePrompt(
       const take = src && src.activeTakeIndex >= 0 ? src.takes[src.activeTakeIndex] : undefined;
       return take?.output ?? src?.title ?? e.source;
     });
+  const custom = ["customPrompt", "anchorPrompt", "scenePrompt", "propPrompt", "voicePromptText"]
+    .map((k) => node.data[k]).find((v) => typeof v === "string" && v.trim());
+  if (typeof custom === "string") return { prompt: custom, references };
   if (node.type === "segment") {
     const compiled = compileSegment(project, node, providerId === "minimax-h3" ? "minimax-h3" : "seedance");
     return { prompt: compiled.prompt, references };

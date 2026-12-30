@@ -114,7 +114,7 @@ export function cleanLeadName(raw: string): string {
   return raw.replace(/[（(].*?[）)]/g, "").replace(/^(女主|男主|主角)[:：]/, "").trim();
 }
 
-export interface Lead { name: string; role: string; profile: string }
+export interface Lead { name: string; role: string; profile: string; appearance?: string; costume?: string; personality?: string; voiceDesc?: string; voicePrompt?: string }
 
 /** 从角色节点（优先）或大纲人物表提取领衔主演，最多 4 位 */
 export function extractLeads(nodes: CanvasNode[], max = 4): Lead[] {
@@ -604,10 +604,15 @@ export function buildSkeletonProject(input: SkeletonInput): Project {
   const outline = mk("outline", "大纲五件套 · 全剧企划",
     buildOutlineData(input, contents, leads, sceneName, propName));
   const charNodes = leads.map((l, i) => mk("character", `${l.name}（${l.role}）`, {
-    profile: l.profile, role: l.role, anchorVersion: 1,
-    anchor: "正面全身锚点图 v1（待真实生图）",
-    views: ["正面全身", "90°侧面", "背面全身"],
-    voicePrompt: i === 0 ? "lead voice, calm and clear" : "supporting voice, natural",
+    profile: l.profile, role: l.role, anchorVersion: 2,
+    appearance: l.appearance ?? l.profile,
+    costume: l.costume ?? "按企划案服装设定，生成锚点图时锁定",
+    personality: l.personality ?? "按企划案人物表，台词与表演以此为准",
+    voiceDesc: l.voiceDesc ?? (i === 0 ? "青年声线，清晰平稳" : "自然声线，与角色年龄相符"),
+    costumeVariants: 3,
+    anchor: "正面全身锚点图 v2",
+    views: ["正面全身", "正脸大头照", "90°侧面", "背面"],
+    voicePrompt: l.voicePrompt ?? (i === 0 ? "lead voice, calm and clear" : "supporting voice, natural"),
     consistencyLock: true,
   }));
   const scene = mk("scene", sceneName, {
@@ -682,13 +687,13 @@ export function buildSkeletonProject(input: SkeletonInput): Project {
     edge(script.id, staging.id, "structure"), edge(scene.id, staging.id, "scene-ref"),
     ...segments.flatMap((s, i) => [
       edge(script.id, s.id, "beat-claim", { sceneIndex: 0, beatStart: i * 2, beatEnd: i * 2 + 1 }),
-      edge(charNodes[0].id, s.id, "character-ref", { view: "全身", anchorVersion: 1 }),
+      edge(charNodes[0].id, s.id, "character-ref", { view: "全身", anchorVersion: 2 }),
       edge(scene.id, s.id, "scene-ref", { lighting: "夜景" }),
       edge(s.id, videos[i].id, "upstream"),
       edge(videos[i].id, editor.id, "upstream"),
     ]),
-    edge(charNodes[1].id, segments[1].id, "character-ref", { view: "全身", anchorVersion: 1 }),
-    edge(charNodes[1].id, segments[2].id, "character-ref", { view: "大头照", anchorVersion: 1 }),
+    edge(charNodes[1].id, segments[1].id, "character-ref", { view: "全身", anchorVersion: 2 }),
+    edge(charNodes[1].id, segments[2].id, "character-ref", { view: "大头照", anchorVersion: 2 }),
     edge(prop.id, segments[2].id, "prop-ref", { variant: "完好" }),
     edge(staging.id, segments[0].id, "blocking"),
     edge(script.id, voice.id, "structure"),

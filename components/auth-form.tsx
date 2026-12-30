@@ -76,15 +76,19 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           <p className="auth-note">你是首个用户：注册后成为管理员，演示项目《渡口》归你所有。</p>
         )}
         {registerClosed && <p className="auth-note">公开注册已关闭，请联系管理员开通账号。</p>}
-        <div className="auth-oauth">
-          {oauth.github
-            ? <a className="auth-oauth-btn" href={oauthHref("github")}><GithubIcon />GitHub 一键{mode === "register" ? "注册" : "登录"}</a>
-            : <span className="auth-oauth-btn disabled" title="管理员未配置 OAUTH_GITHUB_CLIENT_ID/SECRET"><GithubIcon />GitHub 未配置</span>}
-          {oauth.google
-            ? <a className="auth-oauth-btn" href={oauthHref("google")}><GoogleIcon />Google 一键{mode === "register" ? "注册" : "登录"}</a>
-            : <span className="auth-oauth-btn disabled" title="管理员未配置 OAUTH_GOOGLE_CLIENT_ID/SECRET"><GoogleIcon />Google 未配置</span>}
-        </div>
-        <div className="auth-divider"><span>或用邮箱</span></div>
+        {(oauth.github || oauth.google) && (
+          <>
+            <div className="auth-oauth">
+              {oauth.github && (
+                <a className="auth-oauth-btn" href={oauthHref("github")}><GithubIcon />GitHub 一键{mode === "register" ? "注册" : "登录"}</a>
+              )}
+              {oauth.google && (
+                <a className="auth-oauth-btn" href={oauthHref("google")}><GoogleIcon />Google 一键{mode === "register" ? "注册" : "登录"}</a>
+              )}
+            </div>
+            <div className="auth-divider"><span>或用邮箱</span></div>
+          </>
+        )}
         <label>{mode === "register" ? "邮箱" : "邮箱或用户名"}
           <input value={email} onChange={(e) => setEmail(e.target.value)}
             type={mode === "register" ? "email" : "text"}

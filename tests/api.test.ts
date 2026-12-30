@@ -31,7 +31,8 @@ import { GET as exportGET } from "@/app/api/projects/[id]/export/route";
 import { GET as srtGET } from "@/app/api/projects/[id]/export/srt/route";
 import { __resetStoreForTests, updateTask } from "@/lib/server/store";
 import { setupAdminCookie } from "./auth-helper";
-import { createTask, runTask } from "@/lib/server/tasks";
+import { demoProject } from "@/lib/demo";
+import { buildNodePrompt, createTask, runTask } from "@/lib/server/tasks";
 import { FAKE_PROVIDER_ID, installFakeProvider } from "./fake-provider";
 
 let dataDir: string;
@@ -388,5 +389,17 @@ describe("数据层 + 任务系统 + REST API", () => {
       req("DELETE", `/api/projects/${projectId}/edges?edgeId=${edgeId}`), ctx({ id: projectId }),
     ));
     expect(deleted.deleted).toBe(true);
+  });
+});
+
+describe("完整提示词保存与下游过期", () => {
+  it("自定义提示词生成时优先；改提示词标下游 stale", async () => {
+    const p = demoProject();
+    const seg = p.nodes.find((n) => n.type === "segment")!;
+    seg.data.customPrompt = "自定义双协议提示词";
+    expect(buildNodePrompt(p, seg, "seedance").prompt).toBe("自定义双协议提示词");
+    const heroine = p.nodes.find((n) => n.type === "character")!;
+    heroine.data.anchorPrompt = "锚点提示词 v2";
+    expect(buildNodePrompt(p, heroine, "x").prompt).toBe("锚点提示词 v2");
   });
 });

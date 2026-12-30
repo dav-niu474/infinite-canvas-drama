@@ -1278,13 +1278,15 @@ pre.prompt {
   flex: none; display: flex; align-items: center; gap: 10px;
   padding: 12px 14px; border-bottom: 1px solid rgba(240,234,217,.09);
 }
-.canvas-drawer-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(12,13,17,.72); }
-.canvas-drawer-tabs button {
-  border: none; background: transparent; color: #a49d8d; border-radius: 999px;
-  padding: 6px 15px; font-size: 12.5px; letter-spacing: 2px;
+/* 抽屉无页签：节点详情一页滚动；流程与账单为整体级抽屉 */
+.canvas-drawer-title {
+  display: flex; align-items: baseline; gap: 10px;
+  font-family: "Songti SC","STSong","Noto Serif SC",serif;
+  font-size: 15px; letter-spacing: 3px; color: #f0ead9;
 }
-.canvas-drawer-tabs button.active { color: #1a1608; font-weight: 700; background: linear-gradient(135deg,#dcb968,#a8894a); }
-.canvas-drawer-tabs button:disabled { opacity: .35; }
+.canvas-drawer-title span {
+  font-family: inherit; font-size: 11px; letter-spacing: 1px; color: #a49d8d;
+}
 .canvas-drawer-close {
   margin-left: auto; width: 30px; height: 30px; padding: 0; border-radius: 50%;
   display: grid; place-items: center; background: transparent;
@@ -1480,3 +1482,29 @@ pre.prompt {
   margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line-soft);
   font-size: 11.5px; line-height: 1.9; color: var(--faint); letter-spacing: .5px;
 }
+
+/* 检查器细节对齐 Muse 版 */
+.inspector .insp-art { min-height: 320px; }
+.inspector .insp-art img.hero-img.contain { object-fit: contain; background: #191a20; }
+.insp-badge.gold { color: var(--gold-bright); border-color: rgba(216,178,94,.55); }
+.insp-en-row { display: flex; align-items: baseline; gap: 12px; }
+.insp-en-row .insp-caption { margin-left: auto; text-align: right; font-size: 12px; }
+.insp-view-cell.sel { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold-dim); }
+.insp-view-cell.head img { object-position: center 8%; }
+.insp-metrics { margin-top: 12px; border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; }
+.insp-metrics .v { color: var(--text); font-family: var(--serif); font-size: 17px; }
+.insp-revision { margin-top: 10px; font-size: 12px; color: var(--faint); }
+.insp-sec-h { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; font-size: 13px; letter-spacing: 2px; color: var(--muted); }
+.insp-sec-en { font-size: 11px; letter-spacing: 3px; color: var(--gold-bright); font-weight: 700; }
+.insp-sec-line { flex: 1; height: 1px; background: var(--line-soft); }
+.insp-regen-pill { padding: 3px 13px; border-radius: 20px; font-size: 12px; letter-spacing: 1px; color: var(--gold-bright); border: 1px solid rgba(216,178,94,.5); background: transparent; }
+.insp-regen-pill:hover { border-color: var(--gold); }
+.profile-row { padding: 11px 0; }
+.profile-row .fk { width: 76px; letter-spacing: 2px; padding-top: 2px; }
+.profile-row .fv { font-size: 13.5px; line-height: 1.85; }
+.insp-edit { border: 1px solid var(--line-soft); border-radius: 12px; padding: 12px 14px; background: var(--panel); }
+.insp-edit summary { display: flex; align-items: center; gap: 10px; }
+.insp-edit summary::after { margin-left: auto; }
+.insp-edit-hint { margin-left: auto; font-size: 11.5px; letter-spacing: 1px; color: var(--faint); }
+.insp-edit summary:has(.insp-edit-hint)::after { margin-left: 0; }
+.insp-prompt { width: 100%; line-height: 1.8; font-size: 12.5px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: 12px; padding: 12px 14px; resize: vertical; }

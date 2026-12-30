@@ -919,7 +919,7 @@ export default function Page() {
     } catch (err) { showError(err, "续跑失败段失败"); } finally { setBusy(null); }
   };
 
-  /** 右上引导卡「一键生成本集内容」：先出报价单并打开生产抽屉批准，不静默扣费 */
+  /** 右上引导卡「一键生成本集内容」：先出报价单并打开流程与账单抽屉批准，不静默扣费 */
   const oneClickGenerate = async () => {
     if (!project || !guardOnline()) return;
     const q = quote ?? await doQuote(false);
@@ -1232,7 +1232,7 @@ export default function Page() {
           if (ep1) await api.updateEpisode(project.id, ep1.id, { status: "completed" });
           await refresh(project.id);
           setProjects(await api.listProjects());
-          setNotice("成片已导出（项目包 JSON + 字幕 SRT），成片复核确认门已勾，第 1 集标记完成。");
+          setNotice("已导出项目包 JSON + 字幕 SRT（成片合成未接通，无成片文件），复核确认门已勾，第 1 集标记完成。");
           break;
         }
       }
@@ -1627,8 +1627,8 @@ export default function Page() {
                   onClick={() => setCanvasPanel(canvasPanel === "project" ? null : "project")}>
                   确认门 {project.confirmGates.filter((g) => g.approved).length}/{project.confirmGates.length}
                 </button>
-                <button className="canvas-pill icon-only" title="项目面板：供应商、导出"
-                  aria-label="项目面板"
+                <button className="canvas-pill icon-only" title="项目菜单：流程与账单、确认门、供应商、导出"
+                  aria-label="项目菜单"
                   onClick={() => setCanvasPanel(canvasPanel === "project" ? null : "project")}>☰</button>
               </div>
             </div>
@@ -1670,7 +1670,8 @@ export default function Page() {
               {addMenuOpen && (
                 <div className="canvas-add-menu">
                   <div className="canvas-add-title">新增节点</div>
-                  {(Object.keys(NODE_TYPE_LABEL) as NodeType[]).map((t) => (
+                  {(Object.keys(NODE_TYPE_LABEL) as NodeType[])
+                    .filter((t) => !["image", "text", "group"].includes(t)).map((t) => (
                     <button key={t} disabled={!!busy || offline}
                       onClick={() => { setNewNodeType(t); void addNodeAt(t); }}>
                       <span aria-hidden>{NODE_TYPE_ICON[t]}</span>{NODE_TYPE_LABEL[t]}
@@ -1741,7 +1742,7 @@ export default function Page() {
               </aside>
             )}
 
-            {/* 右下质量门 + 出报价单胶囊 */}
+            {/* 右下质量门 + 出报价单胶囊：整体级「流程与账单」入口（不在节点详情里） */}
             <div className="canvas-gate-capsule">
               <button className="gate-part" disabled={!!busy || offline}
                 title="跑质量门并看结果"
@@ -1754,18 +1755,20 @@ export default function Page() {
               </button>
             </div>
 
-            {/* 右侧滑出抽屉：检查器 / 生产 / 项目（非常驻） */}
+            {/* 右侧滑出抽屉（非常驻、无页签）：节点详情一页滚动；
+                流程与账单是整体级，经右下胶囊 / 项目菜单打开，不进节点详情 */}
             {canvasPanel && (
               <aside className="canvas-drawer" aria-label="画布抽屉">
                 <div className="canvas-drawer-head">
-                  <div className="canvas-drawer-tabs">
-                    <button className={canvasPanel === "inspector" ? "active" : ""}
-                      disabled={!selected && !selectedEdge}
-                      onClick={() => setCanvasPanel("inspector")}>检查器</button>
-                    <button className={canvasPanel === "production" ? "active" : ""}
-                      onClick={() => setCanvasPanel("production")}>生产</button>
-                    <button className={canvasPanel === "project" ? "active" : ""}
-                      onClick={() => setCanvasPanel("project")}>项目</button>
+                  <div className="canvas-drawer-title">
+                    {canvasPanel === "inspector"
+                      ? (selectedEdge ? "连线详情" : "节点详情")
+                      : canvasPanel === "production" ? "流程与账单" : "项目菜单"}
+                    <span>
+                      {canvasPanel === "inspector" ? "一页滚动看完"
+                        : canvasPanel === "production" ? "整体级 · 报价 / 任务 / 用量账"
+                        : "整体级 · 确认门 / 供应商 / 导出"}
+                    </span>
                   </div>
                   <button className="canvas-drawer-close" aria-label="关闭抽屉"
                     onClick={() => setCanvasPanel(null)}>✕</button>
@@ -1789,7 +1792,7 @@ export default function Page() {
 
                   {canvasPanel === "production" && (
                     <div>
-                      <div className="panel-h">生成与报价</div>
+                      <div className="panel-h">流程 · 生成与报价</div>
                       <label className="canvas-field-label">生成供应商
                         <select value={genProviderId} disabled={offline}
                           onChange={(e) => setGenProviderId(e.target.value)}
@@ -1849,7 +1852,7 @@ export default function Page() {
                         </>
                       )}
                       <details className="side-details" open={tasks.some((t) => t.status === "running" || t.status === "failed")}>
-                        <summary>生成任务{tasks.length ? ` · ${tasks.length}` : ""}</summary>
+                        <summary>流程 · 生成任务{tasks.length ? ` · ${tasks.length}` : ""}</summary>
                         <div style={{ marginTop: 12 }}>
                           {tasks.length === 0 ? <div className="muted">{offline ? "离线缓存不含任务状态" : "暂无任务"}</div> :
                             [...tasks].reverse().slice(0, 10).map((t) => (
@@ -1872,15 +1875,14 @@ export default function Page() {
                             ))}
                         </div>
                       </details>
-                      <details className="side-details">
-                        <summary>用量账{(ledger?.entries ?? project.ledger).length ? ` · ${(ledger?.entries ?? project.ledger).length} 笔` : ""}</summary>
-                        <div style={{ marginTop: 12 }}>
-                          {(ledger?.entries ?? project.ledger).length === 0 ? <div className="muted">暂无扣费</div> :
-                            (ledger?.entries ?? project.ledger).map((l) => (
-                              <div key={l.id} className="quote-line"><span>{l.note}</span><span>¥{l.amount.toFixed(2)}</span></div>
-                            ))}
-                        </div>
-                      </details>
+                      <div className="panel-h">账单 · 用量账{(ledger?.entries ?? project.ledger).length ? ` · ${(ledger?.entries ?? project.ledger).length} 笔` : ""}</div>
+                      {(ledger?.entries ?? project.ledger).length === 0 ? <div className="muted">暂无扣费</div> :
+                        (ledger?.entries ?? project.ledger).map((l) => (
+                          <div key={l.id} className="quote-line"><span>{l.note}</span><span>¥{l.amount.toFixed(2)}</span></div>
+                        ))}
+                      <div className="quote-line" style={{ fontWeight: 700, marginTop: 6 }}>
+                        <span>累计已花 / 预算 ¥{project.meta.budget}</span><span className="gold">¥{spent.toFixed(2)}</span>
+                      </div>
                     </div>
                   )}
 
@@ -1913,6 +1915,12 @@ export default function Page() {
                         <button onClick={() => setView("outline")}>企划案</button>
                         {me?.role === "admin" && <a href="/providers"><button>供应商配置</button></a>}
                       </div>
+
+                      <div className="panel-h">流程与账单</div>
+                      <button style={{ width: "100%" }} onClick={() => setCanvasPanel("production")}>
+                        打开流程与账单（报价 · 质量门 · 任务 · 用量账）
+                      </button>
+                      <div className="note">流程与账单是项目整体级，不在单个节点的详情里。</div>
 
                       <div className="panel-h">确认门 <span className="panel-h-sub">人工只在此出手</span></div>
                       <div className="gate-list">
@@ -2026,7 +2034,7 @@ export default function Page() {
             <>
               <div className="step-no">演示完成 · 《长安夜行人》</div>
               <h3>一条流水线走通了</h3>
-              <p>立项 → 拍板骨架 → 定锚点 → 质量门 → 报价批准 → 真实生成 → 剪辑 QC → 成片导出，全部真实执行并落服务端。</p>
+              <p>立项 → 拍板骨架 → 定锚点 → 质量门 → 报价批准 → 真实生成 → 剪辑计划与质量门 → 导出项目包与字幕（成片合成未接通）。</p>
               <div className="summary-grid">
                 <div className="cell"><div className="v">¥{spent.toFixed(2)}</div><div className="k">总费用</div></div>
                 <div className="cell">
@@ -2765,9 +2773,12 @@ const FIELD_LABEL: Record<string, string> = {
   beatRange: "认领节拍", soundscape: "声景", music: "配乐", aspect: "画幅",
   resolution: "分辨率", tracks: "时间线轨道", checks: "QC 检查项",
   prompt: "生成提示", segmentId: "对应分镜段", demoCase: "演示案例",
+  appearance: "外貌", costume: "服装", personality: "性格", voiceDesc: "音色",
+  costumeVariants: "服装变体数", anchorPrompt: "锚点提示词", scenePrompt: "场景提示词",
+  propPrompt: "道具提示词", voicePromptText: "配音提示词", customPrompt: "自定义提示词",
   beats: "节拍流", shots: "分镜切", lines: "台词", placements: "站位标记",
 };
-const HIDDEN_FIELDS = new Set(["episodeContents", "hookCurve", "characterCards", "assetCards",
+const HIDDEN_FIELDS = new Set(["episodeContents", "hookCurve", "characterCards", "assetCards", "customPrompt", "anchorPrompt", "scenePrompt", "propPrompt", "voicePromptText",
   "sourceTags", "extras", "readFrom", "sceneName", "pitchConfirmed",
   "pitchVersion", "pitchLockedAt", "pitchNotes"]);
 
@@ -2830,8 +2841,8 @@ const TYPE_DESC: Record<NodeType, string> = {
   image: "图片资产：生成后作为参考素材被分镜或锚点引用，版本在 Take 里切换。",
   video: "视频生成段：对应分镜段投产的结果，Take 不可变快照，费用逐次入账。",
   voice: "配音台词本：逐句台词与说话人对齐，音色引用角色节点，生成后进剪辑配音轨。",
-  editor: "剪辑时间线：视频、配音、BGM、音效、字幕多轨合成，导出成片与字幕。",
-  qc: "成片质检与导出：一致性抽帧、站位、台词字幕与技术规格逐项核对，通过后成片复核。",
+  editor: "剪辑时间线（合成未接通）：只排多轨与生成 ffmpeg 合成计划，线上不产出成片；字幕可导出 SRT。",
+  qc: "质量门检查：跑 60 道规则门逐项核对（无成片抽帧质检，成片 QC 未接通）。",
   text: "文本节点：自由记录设定、批注或提示词草稿，可被下游引用。",
   group: "分组节点：把一组节点归到一起管理，不参与生成。",
 };
@@ -2840,16 +2851,16 @@ const TYPE_GUIDE: Record<NodeType, string> = {
   source: "下一步：核对字数与章节数，去企划案确认改编说明与五件套。",
   outline: "下一步：逐件确认五件套后骨架拍板，再定角色/场景/道具锚点。",
   character: "下一步：确认三视图与设定，锚点确认门勾选后下游分镜才引用。",
-  scene: "下一步：生成空景图后去站位节点认图，物件清单以实认结果为准。",
+  scene: "下一步：生成空景图后去站位节点认图（识图需文本用途配真实多模态模型，未配会明确报错）。",
   prop: "下一步：确认白底图与变体，特写集数在分镜里引用对应变体。",
   script: "下一步：定开场站位，再让分镜段逐段认领节拍。",
   staging: "下一步：拖拽标记定版并保存，走位句同步进分镜第一切。",
   segment: "下一步：核对切列表与参考素材，出报价单批准后生成视频。",
   image: "下一步：选定 Take 后连到需要参考它的分镜或锚点。",
-  video: "下一步：挑 Take 设为当前，全部段齐后进剪辑时间线。",
-  voice: "下一步：核对台词本逐字无误，出报价批准配音生成。",
-  editor: "下一步：各轨素材齐后合成，导出成片与 SRT 字幕。",
-  qc: "下一步：逐项检查通过后勾成片复核门，本集交付。",
+  video: "下一步：出报价批准后走已配置视频供应商生成（适配器已接通、真实调用待实测）；挑 Take 设为当前。",
+  voice: "下一步：核对台词本逐字无误，出报价批准配音生成（适配器已接通、真实调用待实测）。",
+  editor: "下一步：核对时间线排布；合成未接通，成片需在本地按合成计划用 ffmpeg 渲染，SRT 可直接导出。",
+  qc: "下一步：跑质量门修掉未过项；成片抽帧 QC 未接通，不要当成片已质检。",
   text: "下一步：需要时拖端口连到下游节点作引用。",
   group: "下一步：把相关节点拖近归组，方便整组移动与查看。",
 };
@@ -2860,6 +2871,41 @@ type Shot = {
   composition?: { shotSize?: string; angle?: string; movement?: string; lighting?: string; subject?: string; background?: string };
 };
 type VoiceLine = { speaker?: string; text?: string };
+
+function PromptSection({ title, text, customized, disabled, onSave, onReset }: {
+  title: string; text: string; customized: boolean; disabled: boolean;
+  onSave: (v: string) => void; onReset: () => void;
+}) {
+  const [draft, setDraft] = useState(text);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { setDraft(text); }, [text]);
+  const dirty = draft !== text;
+  return (
+    <div className="field-group">
+      <div className="insp-sec-h">
+        <span className="insp-sec-en">PROMPT</span><span>{title}</span>
+        <span className="insp-sec-line" />
+        {customized && <span className="tag plain">已自定义</span>}
+        <button className="insp-regen-pill" onClick={() => {
+          void navigator.clipboard?.writeText(draft).then(() => {
+            setCopied(true); setTimeout(() => setCopied(false), 1500);
+          });
+        }}>{copied ? "已复制" : "复制"}</button>
+      </div>
+      <textarea className="insp-prompt" rows={Math.min(14, Math.max(5, draft.split("\n").length + 2))}
+        value={draft} disabled={disabled} aria-label={title}
+        onChange={(e) => setDraft(e.target.value)} />
+      <div className="btn-row">
+        <button className="primary" disabled={disabled || !dirty}
+          onClick={() => onSave(draft)}>保存提示词</button>
+        {customized && (
+          <button className="ghost" disabled={disabled} onClick={onReset}>恢复自动拼装</button>
+        )}
+        <span className="note">修改保存后下游节点标待复核；生成时以保存版为准。</span>
+      </div>
+    </div>
+  );
+}
 
 function Inspector({ project, selected, selectedEdge, compiled, busy, offline, genProviderId,
   onGenerate, onBumpAnchor, onDeleteNode, onDeleteEdge, onActivateTake, onJump,
@@ -3005,9 +3051,9 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
         { v: `${arr("hooks").length || arr("hookCurve").length}`, k: "爽点" },
         { v: `v${Number(d.pitchVersion ?? 0) || 1}`, k: "企划版本" }];
       case "character": return [
-        { v: `v${Number(d.anchorVersion ?? 1)}`, k: "锚点版本" },
-        { v: d.consistencyLock ? "已锁定" : "未锁定", k: "一致性" },
-        { v: `${downstream.length}`, k: "下游引用" }];
+        { v: `v${Number(d.anchorVersion ?? 2)}`, k: "锚点版本" },
+        { v: `${downstream.filter((e) => project.nodes.find((n) => n.id === e.target)?.type === "segment").length} 段`, k: "本集出场" },
+        { v: `${Number(d.costumeVariants ?? 3)} 套`, k: "服装变体" }];
       case "scene": return [
         { v: `${arr("anchors").length}`, k: "一致性锚点" },
         { v: `${arr("lightingVariants").length}`, k: "光线变体" },
@@ -3054,26 +3100,60 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
 
   const desc = cleanText(nodeSummary(selected)) || TYPE_DESC[selected.type];
   const isAsset = ["character", "scene", "prop"].includes(selected.type);
+  const heroCaption = selected.type === "character"
+    ? `锚点图 v${Number(d.anchorVersion ?? 2)} · 正面全身`
+    : selected.type === "scene" ? "空景锚点图"
+    : selected.type === "prop" ? "白底锚点图"
+    : cleanText(preview.caption).slice(0, 40);
+  const heroDesc = selected.type === "character"
+    ? `${selected.title.replace(/[（(].*?[）)]/g, "")}锚点：所有分镜引用这张脸与这身行头，改版会让下游分镜过期。`
+    : desc;
+  /* 完整提示词（每类节点）：自定义优先，否则按节点数据拼装；保存写 customPrompt 并标下游过期 */
+  const promptKey = selected.type === "character" ? "anchorPrompt"
+    : selected.type === "scene" ? "scenePrompt" : selected.type === "prop" ? "propPrompt"
+    : selected.type === "voice" ? "voicePromptText" : "customPrompt";
+  const builtPrompt = (() => {
+    const style = `${project.meta.style}，${project.meta.genre}，画幅 ${project.meta.aspect}`;
+    switch (selected.type) {
+      case "character": return `角色锚点三视图（正面全身 / 正脸大头照 / 90°侧面 / 背面），同一人物同一服装：${str("appearance") || str("profile")}；服装：${str("costume")}；性格气质：${str("personality")}；${style}，纯色深灰背景，全身完整不裁切，一致性识别点清晰可见。音色提示：${str("voicePrompt")}`;
+      case "scene": return `场景空景锚点图（无人）：${selected.title}；一致性物件：${arr<string>("anchors").join("、")}；光线变体：${formatValue(d.lightingVariants)}；${style}，空间结构与固定光源锁定，后续站位与分镜背景以此为准。`;
+      case "prop": return `道具白底锚点图（无手）：${selected.title}；变体：${arr<string>("variants").join("、")}；比例：${str("scalePhrase")}；${style}，材质与磨损细节清晰，特写引用不变形。`;
+      case "source": return `改编拆解提示：通读小说原文（${project.novel.text.length} 字 / ${project.novel.chapters} 章），提炼人物表、爽点曲线与分集钩子/悬念；每条结论标注来源（原文写明附证据 / 合理推断 / 系统默认），不编造原文没有的设定。题材：${project.meta.genre}，改编 ${project.meta.episodes} 集 × ${project.meta.episodeSeconds}s。`;
+      case "outline": return `企划五件套生成提示：改编说明、人物表、爽点表、分集梗概、资产清单互相咬合；钩子：${str("hook")}；结尾悬念：${str("suspense")}；${style}，每集冷开场兑现钩子、结尾留悬念，爽点间隔不超过 3 集。`;
+      case "script": return `剧本节拍流提示：目标 ${num("targetSeconds") ?? project.meta.episodeSeconds}s，动作/台词/旁白逐拍排布，钩子拍与悬念拍标记兑现位置；台词短、停顿多，人物声线与角色设定一致。当前节拍：\n${beats.map((b, i) => `${i + 1}. ${b.speaker ? b.speaker + "：" : ""}${b.text ?? ""}`).join("\n")}`;
+      case "staging": return `站位提示：俯视图标记人物位置与朝向，走位句：${str("blockingSentence") || "（保存站位后程序生成）"}；分镜第一切照此摆位，人物不穿帮、不越轴。`;
+      case "segment": return compiled.map((c) => `【${c.protocol === "seedance" ? "Seedance" : "MiniMax H3"}】\n${cleanText(c.prompt)}`).join("\n\n");
+      case "video": return str("prompt") || `视频生成提示：对应分镜段投产，时长 ${num("duration") ?? "—"}s，画幅 ${str("aspect") || project.meta.aspect}，${style}；引用角色锚点与场景空景保持一致，动作连贯无跳变。`;
+      case "voice": return `配音提示：逐句台词与说话人对齐，音色引用角色节点；台词：\n${lines.map((l) => `${l.speaker ?? "旁白"}：${l.text ?? ""}`).join("\n")}`;
+      case "editor": return `剪辑提示：${arr<string>("tracks").join(" / ")} 多轨合成，画幅 ${str("aspect") || project.meta.aspect}，分辨率 ${str("resolution") || "720p"}；配音对齐台词本，BGM 低弦乐铺底，字幕逐字对齐可导出 SRT。`;
+      case "qc": return `QC 检查提示：逐项核对 ${arr<string>("checks").join("、")}；一致性抽帧比对角色锚点，站位与走位句一致，台词字幕逐字对齐，技术规格达标后成片复核。`;
+      default: return str("prompt") || `${NODE_TYPE_LABEL[selected.type]}提示：${desc}（${style}）`;
+    }
+  })();
+  const promptText = str(promptKey) || builtPrompt;
 
   return (
     <div className="inspector">
-      {/* 1 大图叠标题：聚焦 / 徽标 / 英文类型 / 图注 / 可改名标题 / 状态行 */}
+      {/* 1 大图叠标题：聚焦 / 锚点徽标 / 英文类型+图注 / 可改名标题 / 状态行 */}
       <div className="inspector-hero">
         <div className="art insp-art">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="hero-img cover" src={preview.image}
+          <img className={`hero-img ${preview.fit}`} src={preview.image}
             alt={`${selected.title}大图`} style={{ objectPosition: preview.position }} draggable={false} />
           <div className="art-shade" />
           <div className="insp-hero-top">
-            <span className="insp-badge" style={{ color: statusColor, borderColor: statusColor }}>
-              <span className="status-dot" style={{ background: statusColor }} />{statusLabel}
-            </span>
-            <span className="insp-badge plain">{String(stageIndexForType(selected.type) + 1).padStart(2, "0")} {stage.label}列</span>
+            <button className="insp-focus" title="聚焦到画布上的这个节点" onClick={onFocus}>聚焦</button>
             <span className="spacer" />
-            <button className="insp-focus" title="聚焦到画布上的这个节点" onClick={onFocus}>◎ 聚焦</button>
+            <span className="insp-badge gold">
+              {selected.type === "character" ? `锚点图 v${Number(d.anchorVersion ?? 2)}`
+                : isAsset ? "资产锚点图" : `${NODE_TYPE_LABEL[selected.type]}节点`}
+            </span>
           </div>
           <div className="art-copy insp-copy">
-            <div className="insp-en">{TYPE_EN[selected.type]} · {NODE_TYPE_LABEL[selected.type]}</div>
+            <div className="insp-en-row">
+              <span className="insp-en">{TYPE_EN[selected.type]} · {NODE_TYPE_LABEL[selected.type]}</span>
+              <span className="insp-caption">{heroCaption}</span>
+            </div>
             <div className="insp-title-row">
               <input className="insp-title" value={titleDraft} disabled={offline}
                 aria-label="节点标题（可改名）"
@@ -3081,45 +3161,45 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
                 onBlur={() => onRename(titleDraft)}
                 onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
             </div>
-            <div className="insp-caption">{cleanText(preview.caption)}</div>
             <div className="insp-status-line">
               <span style={{ color: statusColor }}>● {statusLabel}</span>
-              <span>修订 v{selected.revision}</span>
+              <span>阶段 {stageIndexForType(selected.type) + 1} · {stage.label}设定</span>
               {selected.model && <span>{cleanText(selected.model)}</span>}
-              <span>最近费用 ¥{selected.lastCost.toFixed(2)}</span>
-              <span>上游 {upstream.length} / 下游 {downstream.length}</span>
+              {selected.lastCost > 0 && <span>最近费用 ¥{selected.lastCost.toFixed(2)}</span>}
             </div>
           </div>
-        </div>
-        {/* 3 三格指标（按类型） */}
-        <div className="metric-row three">
-          {metrics.map((m) => (
-            <div key={m.k} className="m"><div className="v">{m.v}</div><div className="k">{m.k}</div></div>
-          ))}
         </div>
       </div>
 
       {/* 2 角色四格三视图 */}
       {selected.type === "character" && (
         <div className="insp-views4">
-          {(["正面", "侧面", "背面"] as const).map((label, i) => (
-            <figure key={label} className="insp-view-cell">
+          {([
+            { label: "正面全身", x: 0, head: false, sel: true },
+            { label: "正脸大头照", x: 0, head: true, sel: false },
+            { label: "90°侧面", x: 1, head: false, sel: false },
+            { label: "背面", x: 2, head: false, sel: false },
+          ] as const).map((v) => (
+            <figure key={v.label} className={`insp-view-cell${v.sel ? " sel" : ""}${v.head ? " head" : ""}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={preview.image} alt={`${selected.title}${label}视图`} draggable={false}
-                style={{ transform: `translateX(${-i * 33.333}%)` }} />
-              <figcaption>{label}</figcaption>
+              <img src={preview.image} alt={`${selected.title}${v.label}`} draggable={false}
+                style={{ transform: `translateX(${-v.x * 33.333}%)` }} />
+              <figcaption>{v.label}</figcaption>
             </figure>
           ))}
-          <figure className="insp-view-cell anchor-cell">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={preview.image} alt={`${selected.title}锚点整图`} draggable={false} />
-            <figcaption>锚点 v{Number(d.anchorVersion ?? 1)}</figcaption>
-          </figure>
         </div>
       )}
 
-      {/* 4 desc / 过期条 / guide */}
-      <p className="insp-desc">{desc}</p>
+      {/* 3 三格指标（按类型） */}
+      <div className="metric-row three insp-metrics">
+        {metrics.map((m) => (
+          <div key={m.k} className="m"><div className="v">{m.v}</div><div className="k">{m.k}</div></div>
+        ))}
+      </div>
+
+      {/* 4 desc / 修订行 / 过期条 / guide */}
+      <p className="insp-desc">{heroDesc}</p>
+      <div className="insp-revision">ⓘ 修订 r{selected.revision} · 项目修订 v{project.revision} · 上游 {upstream.length} / 下游 {downstream.length}</div>
       {selected.staleReason && (
         <div className="insp-stale">已过期待复核：{cleanText(selected.staleReason)}。重跑过期批次或局部重生成后恢复。</div>
       )}
@@ -3218,11 +3298,9 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
       {selected.type === "character" && (
         <div className="field-group">
           <h5>角色一致性</h5>
-          <div className="field-row"><span className="fk">人物设定</span><span className="fv">{str("profile") || "—"}</span></div>
           <div className="field-row"><span className="fk">角色定位</span><span className="fv">{str("role") || "—"}</span></div>
           <div className="field-row"><span className="fk">锚点图</span><span className="fv">{formatValue(d.anchor)}</span></div>
           <div className="field-row"><span className="fk">三视图</span><span className="fv">{formatValue(d.views)}</span></div>
-          <div className="field-row"><span className="fk">音色提示</span><span className="fv">{str("voicePrompt") || "—"}</span></div>
           <div className="field-row"><span className="fk">一致性锁定</span>
             <span className="fv">{d.consistencyLock ? "已锁定：分镜引用锚点版本，改设定先更新锚点" : "未锁定"}</span></div>
           <div className="btn-row">
@@ -3394,7 +3472,7 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
                 </span>
               </div>
             ))}
-            <div className="note">成片总时长约 {total}s；各段 Take 选定后合成导出。</div>
+            <div className="note">预计总时长约 {total}s。剪辑合成未接通：此处只排时间线，执行剪辑阶段只生成 ffmpeg 合成计划，不产出成片文件。</div>
           </div>
         );
       })()}
@@ -3433,14 +3511,32 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
         </div>
       )}
 
-      {/* 8 设定详情只读 + 折叠编辑 */}
+      {/* 8 设定详情 PROFILE：只读优雅排版 + 重生成 + 编辑字段失焦保存 */}
       <div className="field-group">
-        <h5>设定详情</h5>
-        {entries.length === 0 && <div className="muted">暂无字段</div>}
-        {entries.map(([k, v]) => (
-          <div key={k} className="field-row">
-            <span className="fk">{FIELD_LABEL[k] ?? k}</span>
-            <span className="fv">{formatValue(v)}</span>
+        <div className="insp-sec-h">
+          <span className="insp-sec-en">PROFILE</span><span>设定详情</span>
+          <span className="insp-sec-line" />
+          <button className="insp-regen-pill" disabled={disabled}
+            onClick={() => void runRegen(selected.type === "character" ? "character" : "setting")}>
+            ↻ 重生成
+          </button>
+        </div>
+        {(selected.type === "character"
+          ? [
+            ["外貌", str("appearance") || str("profile")],
+            ["服装", str("costume")],
+            ["性格", str("personality")],
+            ["音色", str("voiceDesc")],
+            ["形象设定", str("profile")],
+            ["音色提示词", str("voicePrompt")],
+          ] as [string, string][]
+          : entries
+            .filter(([k]) => !["beats", "shots", "lines", "placements", "tracks", "checks"].includes(k))
+            .map(([k, v]) => [FIELD_LABEL[k] ?? k, formatValue(v)] as [string, string])
+        ).filter(([, v]) => v && v !== "—").map(([k, v]) => (
+          <div key={k} className="field-row profile-row">
+            <span className="fk">{k}</span>
+            <span className="fv">{v}</span>
           </div>
         ))}
         {hiddenCount > 0 && (
@@ -3449,39 +3545,38 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
           </div>
         )}
         <details className="insp-edit">
-          <summary>编辑设定（文本/数值字段）</summary>
+          <summary>✎ 编辑字段<span className="insp-edit-hint">失焦自动保存 · 保存后下游标过期</span></summary>
           {entries.filter(([, v]) => typeof v === "string" || typeof v === "number").map(([k, v]) => (
             <label key={k} className="insp-edit-row">
               <span>{FIELD_LABEL[k] ?? k}</span>
               <textarea rows={String(v).length > 60 ? 3 : 1} disabled={disabled}
                 value={editDraft[k] ?? String(v)}
-                onChange={(e) => setEditDraft((p) => ({ ...p, [k]: e.target.value }))} />
+                onChange={(e) => setEditDraft((p) => ({ ...p, [k]: e.target.value }))}
+                onBlur={() => {
+                  const val = editDraft[k];
+                  if (val === undefined || val === String(v)) return;
+                  onSaveData({ [k]: typeof d[k] === "number" ? Number(val) : val });
+                  setEditDraft((p) => { const n = { ...p }; delete n[k]; return n; });
+                }} />
             </label>
           ))}
-          <div className="btn-row">
-            <button className="primary" disabled={disabled || Object.keys(editDraft).length === 0}
-              onClick={() => {
-                const patch: Record<string, unknown> = {};
-                for (const [k, val] of Object.entries(editDraft)) {
-                  patch[k] = typeof d[k] === "number" ? Number(val) : val;
-                }
-                onSaveData(patch); setEditDraft({});
-              }}>保存设定</button>
-            <span className="note">数组/结构字段在类型专属区或企划案页改。</span>
-          </div>
         </details>
       </div>
 
-      {/* 9 双协议（仅分镜段） */}
-      {selected.type === "segment" && compiled.map((c) => (
-        <div key={c.protocol} className="field-group">
-          <h5>{c.protocol === "seedance" ? "Seedance" : "MiniMax H3"} 编译提示词
-            <button className="ghost insp-mini" style={{ marginLeft: 8 }}
-              onClick={() => void navigator.clipboard?.writeText(cleanText(c.prompt))}>复制</button>
-          </h5>
-          <pre className="prompt">{cleanText(c.prompt)}</pre>
-        </div>
-      ))}
+      {/* 8.5 完整提示词 PROMPT：每类节点全覆盖，可复制、可修改保存（下游标过期） */}
+      <PromptSection
+        key={`${selected.id}-${promptKey}`}
+        title={selected.type === "segment" ? "双协议完整提示词"
+          : selected.type === "character" ? "角色锚点提示词"
+          : selected.type === "scene" ? "场景锚点提示词"
+          : selected.type === "prop" ? "道具锚点提示词"
+          : selected.type === "video" ? "视频生成提示词"
+          : selected.type === "voice" ? "配音提示词"
+          : `${NODE_TYPE_LABEL[selected.type]}提示词`}
+        text={promptText} customized={!!str(promptKey)} disabled={disabled}
+        onSave={(v) => onSaveData({ [promptKey]: v })}
+        onReset={() => onSaveData({ [promptKey]: "" })}
+      />
 
       {/* 10 上下游关系卡 */}
       {upstream.length > 0 && (

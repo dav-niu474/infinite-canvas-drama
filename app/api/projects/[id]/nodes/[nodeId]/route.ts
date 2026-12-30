@@ -7,7 +7,6 @@ export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ id: string; nodeId: string }> };
 
-const ASSET_TYPES = ["character", "scene", "prop"];
 
 export async function GET(req: Request, ctx: Ctx) {
   return handle(async () => {
@@ -23,7 +22,7 @@ export async function GET(req: Request, ctx: Ctx) {
 
 /**
  * 改 data（合并）/ title / status / position / lane / model / providerId。
- * 资产类节点（character/scene/prop）data 或 title 真变更时触发 markDownstreamStale。
+ * 任一节点 data（含提示词）或 title 真变更时触发 markDownstreamStale，下游标待复核。
  */
 export async function PATCH(req: Request, ctx: Ctx) {
   return handle(async () => {
@@ -51,8 +50,8 @@ export async function PATCH(req: Request, ctx: Ctx) {
       target.revision += 1;
       project.revision += 1;
       const changed = before !== JSON.stringify({ data: target.data, title: target.title });
-      if (changed && ASSET_TYPES.includes(target.type)) {
-        project = markDownstreamStale(project, nodeId, `${target.title} 资产变更，下游需重跑`);
+      if (changed) {
+        project = markDownstreamStale(project, nodeId, `${target.title} 设定/提示词变更，下游需重跑`);
         db.projects[idx] = project;
       }
       return project.nodes.find((n) => n.id === nodeId)!;

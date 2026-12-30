@@ -207,9 +207,9 @@ describe("新建项目骨架（五件套初稿 + 视频节点）", () => {
     expect(done.nodes.filter((n) => n.type === "video").every((n) => n.takes.length === 1)).toBe(true);
     expect(spentOf(done)).toBeCloseTo(q.total);
   });
-  it("角色三视图完整三格", () => {
+  it("角色四格三视图完整", () => {
     for (const c of p.nodes.filter((n) => n.type === "character")) {
-      expect(c.data.views).toHaveLength(3);
+      expect(c.data.views).toHaveLength(4);
     }
   });
 });
@@ -307,5 +307,19 @@ describe("企划案纯函数（卖点/关系/成本占比/风险/对标/影响�
     expect(impact.staleNodes.map((n) => n.id)).toEqual([seg.id]);
     expect(impact.affectedEpisodes).toContain(1);
     expect(impact.rerunEstimate).toBeCloseTo(Number(seg.data.duration) * 0.25, 2);
+  });
+});
+
+describe("检查器逐节点细节（Muse 版骨架）", () => {
+  it("12 类节点齐全，角色 PROFILE 六字段与四格三视图", () => {
+    const p = demoProject();
+    const types = new Set(p.nodes.map((n) => n.type));
+    for (const t of ["source","outline","character","scene","prop","script","staging","segment","video","voice","editor","qc"])
+      expect(types.has(t as never)).toBe(true);
+    const heroine = p.nodes.find((n) => n.type === "character")!;
+    for (const k of ["appearance","costume","personality","voiceDesc","profile","voicePrompt"])
+      expect(String(heroine.data[k] ?? "").length).toBeGreaterThan(3);
+    expect(heroine.data.views).toEqual(["正面全身","正脸大头照","90°侧面","背面"]);
+    expect(heroine.data.anchorVersion).toBe(2);
   });
 });
