@@ -38,6 +38,7 @@ import {
  */
 const LS_CACHE_KEY = "infinite-canvas-drama-offline-cache-v2";
 const LS_GUIDE_KEY = "infinite-canvas-drama-guide-v1";
+const LS_START_CARD_KEY = "infinite-canvas-drama-start-card-dismissed-v1";
 const STATUS_COLOR: Record<string, string> = {
   idle: "#8a8578", waiting: "#8a8578", queued: "#e0b34c", running: "#d8b25e",
   completed: "#7fc48a", error: "#e07a6a", stale: "#e0a458",
@@ -242,7 +243,6 @@ export default function Page() {
   const [gates, setGates] = useState<GateResult[]>([]);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [novelText, setNovelText] = useState("");
   const [notice, setNotice] = useState("正在连接服务接口…");
   const [apiError, setApiError] = useState<string | null>(null);
   const [offlineCacheAt, setOfflineCacheAt] = useState<string | null>(null);
@@ -257,7 +257,7 @@ export default function Page() {
   const [guide, setGuide] = useState<GuideState | null>(null);
   const [canvasPanel, setCanvasPanel] = useState<"inspector" | "production" | "project" | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [startImportOpen, setStartImportOpen] = useState(false);
+  const [startCardDismissed, setStartCardDismissed] = useState<string[]>([]);
   const [panMode, setPanMode] = useState(true);
   const [, setHistoryTick] = useState(0);
   const loadSeq = useRef(0);
@@ -344,6 +344,12 @@ export default function Page() {
   }, [showError]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(LS_START_CARD_KEY);
+      if (raw) setStartCardDismissed(JSON.parse(raw) as string[]);
+    } catch { /* 忽略 */ }
+  }, []);
 
   const guardOnline = useCallback((): boolean => {
     if (offline) {
@@ -986,23 +992,6 @@ export default function Page() {
       setNotice(`认图完成（场景图实认，${r.staging.recognized.length} 件）：${r.note ?? ""}`);
     } catch (err) { showError(err, "认图失败"); } finally { setBusy(null); }
   };
-  const importNovel = async () => {
-    if (!project || !novelText.trim() || !guardOnline()) return;
-    const chapters = (novelText.match(/第[0-9一二三四五六七八九十百千]+章/g) ?? []).length;
-    setBusy("导入小说");
-    try {
-      await api.updateProject(project.id, { novel: { text: novelText, chapters } });
-      const source = project.nodes.find((n) => n.type === "source");
-      if (source) {
-        await api.updateNode(project.id, source.id, {
-          title: `导入小说（${novelText.length} 字 / 约 ${chapters} 章）`,
-          data: { chapters, chars: novelText.length },
-        });
-      }
-      await refresh(project.id);
-      setNotice(`小说已导入服务端：${novelText.length} 字、识别约 ${chapters} 章。下一步走大纲五件套与骨架拍板门。`);
-    } catch (err) { showError(err, "导入小说失败"); } finally { setBusy(null); }
-  };
 
   /* ---------- 导入导出 / take ---------- */
 
@@ -1373,6 +1362,16 @@ export default function Page() {
     );
   }
 
+  // 引导卡只给空画布/未搭建的集：已有已完成节点（如演示《渡口》、模板初稿）默认不打扰
+  const canvasUnbuilt = visibleNodes.length === 0
+    || visibleNodes.every((n) => n.status !== "completed" && n.takes.length === 0);
+  const startCardKey = project ? `${project.id}:${currentEpisode?.id ?? episodeId}` : "";
+  const showStartCard = canvasUnbuilt && !startCardDismissed.includes(startCardKey);
+  const dismissStartCard = () => {
+    const next = [...new Set([...startCardDismissed, startCardKey])];
+    setStartCardDismissed(next);
+    try { localStorage.setItem(LS_START_CARD_KEY, JSON.stringify(next)); } catch { /* 忽略 */ }
+  };
   const guideActive = guide && project && guide.projectId === project.id && view !== "home";
   const gatesPassed = gates.filter((g) => g.passed).length;
   const editorNode = project?.nodes.find((n) => n.type === "editor");
@@ -1612,13 +1611,13 @@ export default function Page() {
                 <div className="canvas-subtitle">
                   {currentEpisode ? `第 ${currentEpisode.index} 集 · ${currentEpisode.title}` : "全流程画布"}
                   <span className="canvas-meta"> · {project.meta.genre} · {project.meta.aspect} · {project.meta.episodeSeconds}s/集 · {visibleNodes.length} 节点</span>
+                  <span className="canvas-title-links">
+                    <button onClick={() => setView("episodes")}>分集</button>
+                    <i>·</i>
+                    <button onClick={() => setView("outline")}>企划案</button>
+                  </span>
                 </div>
               </div>
-              <nav className="canvas-nav" aria-label="项目视图">
-                <button onClick={() => setView("episodes")}>分集</button>
-                <button onClick={() => setView("outline")}>企划案</button>
-                <button className="active" aria-current="page">画布</button>
-              </nav>
               <div className="canvas-top-actions">
                 <button className="canvas-pill" title="预算与已花，点开项目面板"
                   onClick={() => setCanvasPanel(canvasPanel === "project" ? null : "project")}>
@@ -1628,7 +1627,7 @@ export default function Page() {
                   onClick={() => setCanvasPanel(canvasPanel === "project" ? null : "project")}>
                   确认门 {project.confirmGates.filter((g) => g.approved).length}/{project.confirmGates.length}
                 </button>
-                <button className="canvas-pill icon-only" title="项目面板：供应商、导入、导出"
+                <button className="canvas-pill icon-only" title="项目面板：供应商、导出"
                   aria-label="项目面板"
                   onClick={() => setCanvasPanel(canvasPanel === "project" ? null : "project")}>☰</button>
               </div>
@@ -1729,32 +1728,16 @@ export default function Page() {
               </div>
             )}
 
-            {/* 右上「从这里开始」引导卡（演示引导激活时由演示卡接管） */}
-            {!guideActive && canvasPanel !== "inspector" && (
+            {/* 右上「从这里开始」引导卡：仅空画布/未搭建时显示，可关闭并记住（演示引导激活时由演示卡接管） */}
+            {!guideActive && canvasPanel !== "inspector" && showStartCard && (
               <aside className="canvas-start-card">
+                <button className="canvas-start-close" aria-label="关闭引导" onClick={dismissStartCard}>✕</button>
                 <h3>从这里开始</h3>
-                <p>
-                  一集的搭建顺序即画布列序：大纲 → 角色 → 美术 → 剧本 → 站位 → 分镜 → 生成 → 配音 → 剪辑 → QC。
-                  可以一键生成本集内容，也可以双击空白处手动加节点、拖端口连线，节拍认领与引用角色都在连线上。
-                </p>
+                <p>本集还没搭建。先出报价单，批准后才生成；也可双击空白处手动加节点。</p>
                 <button className="primary canvas-start-primary" disabled={!!busy || offline}
                   onClick={() => void oneClickGenerate()}>
                   {busy === "报价" ? "出报价单中…" : "一键生成本集内容"}
                 </button>
-                <button className="canvas-start-import" disabled={offline}
-                  onClick={() => setStartImportOpen((v) => !v)}>
-                  导入小说
-                </button>
-                {startImportOpen && (
-                  <div className="canvas-start-import-box">
-                    <textarea rows={4} placeholder="粘贴小说原文（识别章节数，保存到服务端）" value={novelText}
-                      onChange={(e) => setNovelText(e.target.value)} />
-                    <button disabled={!!busy || offline || !novelText.trim()}
-                      onClick={() => void importNovel().then(() => setStartImportOpen(false))}>
-                      导入并登记到小说源节点
-                    </button>
-                  </div>
-                )}
               </aside>
             )}
 
@@ -1943,15 +1926,6 @@ export default function Page() {
                           </label>
                         ))}
                       </div>
-
-                      <details className="side-details">
-                        <summary>导入小说</summary>
-                        <textarea rows={4} placeholder="粘贴小说原文（识别章节数，保存到服务端）" value={novelText}
-                          onChange={(e) => setNovelText(e.target.value)} />
-                        <button style={{ marginTop: 6 }} disabled={!!busy || offline} onClick={() => void importNovel()}>
-                          导入并登记到小说源节点
-                        </button>
-                      </details>
 
                       <details className="side-details">
                         <summary>供应商状态</summary>
@@ -3208,7 +3182,7 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
             {project.novel.text.trim()
               ? cleanText(project.novel.text.trim().slice(0, 900))
                 + (project.novel.text.trim().length > 900 ? "……" : "")
-              : "尚未粘贴小说原文：在右上引导卡或项目抽屉「导入小说」粘贴后，这里显示原文节选，来源标注证据回查原文。"}
+              : "尚未粘贴小说原文：新建项目时在向导里粘贴原文，这里显示节选，来源标注证据回查原文。"}
           </div>
           <div className="note">全文 {project.novel.text.length} 字 · {project.novel.chapters} 章 · 改编集数 {project.meta.episodes} 集</div>
         </div>

@@ -828,10 +828,21 @@ pre.prompt {
 .view-canvas .topbar .sub { white-space: nowrap; }
 .top-nav {
   display: flex; gap: 2px; margin-left: 14px; padding: 3px; flex: none;
-  background: rgba(14,15,20,.72); border: 1px solid var(--line-soft); border-radius: 999px;
+  background: rgba(17,18,23,.55); border: 1px solid rgba(240,234,217,.09); border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(240,234,217,.05), 0 10px 28px rgba(0,0,0,.35);
+  backdrop-filter: blur(14px) saturate(1.2);
 }
-.top-nav button { border-radius: 999px; padding: 6px 16px; }
-.top-nav button.primary { box-shadow: none; }
+.top-nav button {
+  border: 1px solid transparent; background: transparent; color: #a49d8d;
+  border-radius: 999px; padding: 5px 15px; font-size: 12.5px; letter-spacing: 2px;
+  transition: color .18s ease, background .18s ease, border-color .18s ease;
+}
+.top-nav button:hover { color: var(--gold-bright); background: rgba(216,178,94,.06); border-color: transparent; }
+.top-nav button.primary {
+  color: var(--gold-bright); font-weight: 600; box-shadow: none;
+  background: rgba(216,178,94,.12); border-color: rgba(216,178,94,.35);
+}
+.top-nav button.primary:hover { background: rgba(216,178,94,.16); }
 .topbar .user-menu { flex: none; white-space: nowrap; }
 .notice-bar { padding: 7px 26px 0; }
 .view-canvas .notice-bar {
@@ -1077,21 +1088,13 @@ pre.prompt {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .canvas-meta { color: #8f8a7c; }
-.canvas-nav {
-  position: absolute; left: 50%; transform: translateX(-50%);
-  display: flex; gap: 2px; padding: 3px; border-radius: 999px;
-  background: rgba(17,18,23,.78); border: 1px solid rgba(240,234,217,.09);
-  backdrop-filter: blur(12px);
+.canvas-title-links { margin-left: 10px; }
+.canvas-title-links i { font-style: normal; color: #5d594e; margin: 0 2px; }
+.canvas-title-links button {
+  border: none; background: transparent; padding: 2px 3px;
+  color: #a49d8d; font-size: 11.5px; letter-spacing: 1px; cursor: pointer;
 }
-.canvas-nav button {
-  border: none; background: transparent; color: #a49d8d; border-radius: 999px;
-  padding: 6px 18px; font-size: 13px; letter-spacing: 2px;
-}
-.canvas-nav button:hover { color: var(--gold-bright); background: rgba(216,178,94,.08); }
-.canvas-nav button.active {
-  color: #1a1608; font-weight: 700;
-  background: linear-gradient(135deg, #dcb968, #a8894a);
-}
+.canvas-title-links button:hover { color: var(--gold-bright); background: transparent; }
 .canvas-top-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 .canvas-pill {
   border-radius: 999px; padding: 7px 14px; font-size: 12.5px; letter-spacing: .5px;
@@ -1224,13 +1227,11 @@ pre.prompt {
   width: 100%; margin-top: 16px; padding: 11px 18px; border-radius: 999px;
   font-size: 14px; letter-spacing: 1px;
 }
-.canvas-start-import {
-  display: block; margin: 10px auto 0; border: none; background: transparent;
-  color: #cfc9b8; font-size: 13px; letter-spacing: 2px; padding: 6px 12px;
+.canvas-start-close {
+  position: absolute; top: 10px; right: 12px; border: none; background: transparent;
+  color: #8a8578; font-size: 13px; padding: 4px 6px; cursor: pointer;
 }
-.canvas-start-import:hover { color: var(--gold-bright); background: rgba(216,178,94,.07); }
-.canvas-start-import-box { margin-top: 10px; display: grid; gap: 8px; }
-.canvas-start-import-box textarea { resize: vertical; }
+.canvas-start-close:hover { color: var(--gold-bright); }
 
 /* 右下质量门胶囊 */
 .canvas-gate-capsule {
@@ -1315,7 +1316,6 @@ pre.prompt {
   .view-canvas .notice-bar { max-width: calc(100vw - 120px); }
 }
 @media (max-width: 860px) {
-  .canvas-nav { display: none; }
   .canvas-top-actions .canvas-pill:not(.icon-only) { display: none; }
   .canvas-start-card { top: 66px; right: 12px; width: min(320px, calc(100vw - 92px)); padding: 16px 18px 14px; }
   .canvas-start-card p { font-size: 12.5px; line-height: 1.75; }
