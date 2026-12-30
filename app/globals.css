@@ -985,3 +985,328 @@ pre.prompt {
   .side-panel { overflow: visible; }
   .guide-card { right: 14px; left: 14px; bottom: 14px; width: auto; }
 }
+
+/* ---------- 全屏沉浸画布（Muse 版形态，2026-12-30） ----------
+   无常驻左右栏：顶栏浮层 + 左竖工具条 + 右上引导卡 + 右下质量门胶囊
+   + 左下小地图 + 点击节点才滑出的检查器抽屉。细节对截图：
+   近黑点阵背景、细贝塞尔连线、简洁节点卡（圆角/间距/字号/状态点）。 */
+.view-canvas > .topbar { display: none; }
+.view-canvas .notice-bar {
+  position: fixed; z-index: 46; top: 64px; left: 50%; transform: translateX(-50%);
+  max-width: min(620px, calc(100vw - 460px)); padding: 6px 16px;
+  background: rgba(17,18,23,.78); border: 1px solid rgba(240,234,217,.09);
+  border-radius: 999px; backdrop-filter: blur(12px);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.view-canvas .notice-bar .notice { font-size: 12px; color: #b8b2a2; }
+.view-canvas .banner-error {
+  position: fixed; z-index: 47; top: 104px; left: 50%; transform: translateX(-50%);
+  width: min(680px, calc(100vw - 32px)); border-radius: 12px;
+  border: 1px solid rgba(224,160,88,.4);
+}
+.canvas-immersive {
+  position: fixed; inset: 0; z-index: 20; display: block; background: #0c0d10;
+}
+.canvas-immersive .canvas-stage {
+  position: absolute; inset: 0; min-height: 0;
+  background:
+    radial-gradient(90% 62% at 50% -14%, rgba(88,104,148,.08), transparent 60%),
+    radial-gradient(110% 72% at 50% 112%, rgba(216,178,94,.055), transparent 58%),
+    #0c0d10;
+}
+.canvas-immersive .react-flow { background: transparent; }
+.canvas-immersive .react-flow__background { opacity: .9; }
+.canvas-immersive .react-flow__edge-path { stroke-linecap: round; }
+.canvas-immersive .react-flow__handle {
+  width: 7px; height: 7px; background: #17181d; border: 1.5px solid rgba(216,178,94,.75);
+}
+
+/* 顶栏浮层 */
+.canvas-topbar {
+  position: absolute; z-index: 12; top: 0; left: 0; right: 0; height: 56px;
+  display: flex; align-items: center; gap: 14px; padding: 0 18px;
+  background: linear-gradient(180deg, rgba(10,11,14,.88), rgba(10,11,14,.55) 72%, transparent);
+  pointer-events: none;
+}
+.canvas-topbar > * { pointer-events: auto; }
+.canvas-back {
+  width: 32px; height: 32px; padding: 0; border-radius: 50%; flex: none;
+  display: grid; place-items: center; font-size: 20px; line-height: 1;
+  background: rgba(20,21,27,.72); border-color: rgba(240,234,217,.12); color: #d8d2c2;
+}
+.canvas-title-block { min-width: 0; }
+.canvas-title {
+  font-family: var(--serif); font-size: 17px; font-weight: 800; letter-spacing: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.canvas-subtitle {
+  margin-top: 1px; font-size: 11.5px; letter-spacing: 1px; color: var(--gold-bright);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.canvas-meta { color: #8f8a7c; }
+.canvas-nav {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  display: flex; gap: 2px; padding: 3px; border-radius: 999px;
+  background: rgba(17,18,23,.78); border: 1px solid rgba(240,234,217,.09);
+  backdrop-filter: blur(12px);
+}
+.canvas-nav button {
+  border: none; background: transparent; color: #a49d8d; border-radius: 999px;
+  padding: 6px 18px; font-size: 13px; letter-spacing: 2px;
+}
+.canvas-nav button:hover { color: var(--gold-bright); background: rgba(216,178,94,.08); }
+.canvas-nav button.active {
+  color: #1a1608; font-weight: 700;
+  background: linear-gradient(135deg, #dcb968, #a8894a);
+}
+.canvas-top-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.canvas-pill {
+  border-radius: 999px; padding: 7px 14px; font-size: 12.5px; letter-spacing: .5px;
+  background: rgba(17,18,23,.78); border-color: rgba(240,234,217,.11);
+  color: #cfc9b8; backdrop-filter: blur(12px); white-space: nowrap;
+}
+.canvas-pill b { color: var(--gold-bright); }
+.canvas-pill span { color: #8f8a7c; }
+.canvas-pill.icon-only { width: 34px; height: 34px; padding: 0; display: grid; place-items: center; }
+
+/* 左竖排工具条 */
+.canvas-tools {
+  position: absolute; z-index: 12; left: 16px; top: 50%; transform: translateY(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 10px 6px; border-radius: 999px;
+  background: rgba(17,18,23,.86); border: 1px solid rgba(240,234,217,.10);
+  box-shadow: 0 18px 44px rgba(0,0,0,.5); backdrop-filter: blur(14px);
+}
+.canvas-tools > button {
+  width: 36px; height: 36px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center; border: 1px solid transparent;
+  background: transparent; color: #c9c3b2;
+}
+.canvas-tools > button svg {
+  width: 19px; height: 19px; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.canvas-tools > button:hover:not(:disabled) {
+  color: var(--gold-bright); background: rgba(216,178,94,.09); border-color: transparent;
+}
+.canvas-tools > button.active {
+  color: var(--gold-bright); border-color: rgba(216,178,94,.65);
+  background: rgba(216,178,94,.10);
+}
+.canvas-tools > button:disabled { opacity: .32; }
+.canvas-add-menu {
+  position: absolute; left: calc(100% + 12px); top: 0; width: 216px;
+  padding: 10px; border-radius: 16px;
+  background: rgba(20,21,27,.96); border: 1px solid rgba(240,234,217,.12);
+  box-shadow: 0 24px 56px rgba(0,0,0,.58); backdrop-filter: blur(16px);
+}
+.canvas-add-title { font-size: 11px; letter-spacing: 3px; color: #8f8a7c; padding: 4px 8px 8px; }
+.canvas-add-menu > button {
+  width: 100%; display: flex; align-items: center; gap: 9px; text-align: left;
+  border: none; background: transparent; border-radius: 9px; padding: 7px 9px;
+  font-size: 13px; color: #ddd6c6;
+}
+.canvas-add-menu > button:hover:not(:disabled) { background: rgba(216,178,94,.09); color: var(--gold-bright); }
+.canvas-add-menu > button span { width: 16px; text-align: center; color: var(--gold-dim); }
+.canvas-add-menu > button small { margin-left: auto; color: #726d60; font-size: 11px; }
+.canvas-add-note { padding: 9px 8px 4px; border-top: 1px solid rgba(240,234,217,.08); margin-top: 6px; font-size: 11px; line-height: 1.7; color: #8f8a7c; }
+
+/* 阶段标签：列顶居中，小字距 */
+.canvas-immersive .stage-label {
+  width: 204px; display: flex; align-items: center; justify-content: center; gap: 7px;
+  font-family: inherit; font-size: 11.5px; font-weight: 500; letter-spacing: 3px;
+  color: rgba(216,210,194,.66); text-shadow: 0 2px 10px rgba(0,0,0,.85);
+}
+.canvas-immersive .stage-no { font-size: 10.5px; letter-spacing: 1px; color: rgba(168,137,74,.85); }
+.canvas-immersive .stage-name { letter-spacing: 3px; }
+.canvas-immersive .stage-dot {
+  width: 4px; height: 4px; border-radius: 50%; background: rgba(216,178,94,.55); flex: none;
+}
+
+/* 简洁节点卡 */
+.canvas-immersive .drama-node {
+  width: 204px; border-radius: 11px; overflow: hidden;
+  background: rgba(23,24,29,.97); border: 1px solid rgba(240,234,217,.13);
+  box-shadow: 0 12px 30px rgba(0,0,0,.46); font-size: 12.5px;
+}
+.canvas-immersive .drama-node:hover { border-color: rgba(216,178,94,.48); }
+.canvas-immersive .drama-node.selected {
+  border-color: rgba(216,178,94,.9);
+  box-shadow: 0 0 0 1px rgba(216,178,94,.9), 0 16px 38px rgba(0,0,0,.58);
+}
+.canvas-immersive .drama-node .preview {
+  position: relative; height: 96px; margin: 8px 8px 0; border-radius: 7px;
+  overflow: hidden; background: #202127;
+}
+.canvas-immersive .drama-node .preview.character { height: 104px; }
+.canvas-immersive .drama-node .preview img { width: 100%; height: 100%; }
+.canvas-immersive .drama-node .preview img.cover { object-fit: cover; }
+.canvas-immersive .drama-node .preview img.contain { object-fit: contain; background: #202127; }
+.canvas-immersive .drama-node .view-tags {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  display: grid; grid-template-columns: 1fr 1fr 1fr; text-align: center;
+  padding: 12px 0 4px; font-size: 9px; letter-spacing: 2px;
+  color: rgba(243,234,216,.86);
+  background: linear-gradient(0deg, rgba(5,6,9,.66), transparent);
+}
+.canvas-immersive .drama-node .play-badge {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+  color: #fff7e0; font-size: 11px; padding-left: 2px;
+  background: rgba(8,9,13,.52); border: 1px solid rgba(236,207,138,.6);
+  backdrop-filter: blur(4px);
+}
+.canvas-immersive .drama-node .body { padding: 9px 11px 10px; }
+.canvas-immersive .drama-node .type-line {
+  display: flex; align-items: center; gap: 5px;
+  color: #8f8a7c; font-size: 10.5px; letter-spacing: 1px; line-height: 1.4;
+}
+.canvas-immersive .drama-node .type-icon { color: rgba(216,178,94,.72); font-size: 10px; }
+.canvas-immersive .drama-node .title {
+  margin: 3px 0 2px; font-size: 13px; font-weight: 650; line-height: 1.45; letter-spacing: .2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.canvas-immersive .drama-node .info-line {
+  color: #a49d8d; font-size: 11px; line-height: 1.55;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.canvas-immersive .drama-node .status-line {
+  display: flex; align-items: center; gap: 6px; margin-top: 6px;
+  font-size: 11px; line-height: 1.4;
+}
+.canvas-immersive .drama-node .status-dot { width: 6px; height: 6px; margin: 0; flex: none; }
+
+/* 右上引导卡 */
+.canvas-start-card {
+  position: absolute; z-index: 11; top: 72px; right: 18px; width: min(336px, calc(100vw - 110px));
+  padding: 20px 22px 18px; border-radius: 16px;
+  background: rgba(20,21,27,.92); border: 1px solid rgba(240,234,217,.12);
+  box-shadow: 0 24px 56px rgba(0,0,0,.55); backdrop-filter: blur(16px);
+}
+.canvas-start-card h3 {
+  margin: 0 0 10px; font-size: 16.5px; font-weight: 700; letter-spacing: 2px;
+}
+.canvas-start-card p { margin: 0; color: #a49d8d; font-size: 13px; line-height: 1.85; }
+.canvas-start-primary {
+  width: 100%; margin-top: 16px; padding: 11px 18px; border-radius: 999px;
+  font-size: 14px; letter-spacing: 1px;
+}
+.canvas-start-import {
+  display: block; margin: 10px auto 0; border: none; background: transparent;
+  color: #cfc9b8; font-size: 13px; letter-spacing: 2px; padding: 6px 12px;
+}
+.canvas-start-import:hover { color: var(--gold-bright); background: rgba(216,178,94,.07); }
+.canvas-start-import-box { margin-top: 10px; display: grid; gap: 8px; }
+.canvas-start-import-box textarea { resize: vertical; }
+
+/* 右下质量门胶囊 */
+.canvas-gate-capsule {
+  position: absolute; z-index: 12; right: 18px; bottom: 18px;
+  display: flex; align-items: center; gap: 4px; padding: 5px;
+  border-radius: 999px; background: rgba(17,18,23,.9);
+  border: 1px solid rgba(240,234,217,.12);
+  box-shadow: 0 18px 44px rgba(0,0,0,.52); backdrop-filter: blur(14px);
+}
+.canvas-gate-capsule .gate-part {
+  border: none; background: transparent; color: #a49d8d;
+  padding: 8px 14px; border-radius: 999px; font-size: 13px; letter-spacing: 1px;
+}
+.canvas-gate-capsule .gate-part b { color: #ddd6c6; font-weight: 650; margin-left: 3px; }
+.canvas-gate-capsule .gate-part:hover:not(:disabled) { color: var(--gold-bright); background: rgba(216,178,94,.08); }
+.canvas-gate-capsule .quote-part {
+  border-radius: 999px; padding: 9px 20px; font-size: 13.5px; letter-spacing: 1px;
+}
+
+/* 左下小地图 */
+.canvas-immersive .react-flow__minimap {
+  border-radius: 12px; border: 1px solid rgba(240,234,217,.11);
+  background: #101114 !important; box-shadow: 0 16px 38px rgba(0,0,0,.5);
+  overflow: hidden;
+}
+.canvas-immersive .react-flow__minimap-mask { fill: rgba(5,6,8,.58); stroke: rgba(216,178,94,.38); }
+.guide-active .canvas-immersive .react-flow__minimap { display: block; }
+
+/* 右侧滑出抽屉 */
+.canvas-drawer {
+  position: absolute; z-index: 14; top: 66px; right: 14px; bottom: 76px;
+  width: min(392px, calc(100vw - 96px));
+  display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 18px; background: rgba(20,21,27,.96);
+  border: 1px solid rgba(240,234,217,.13);
+  box-shadow: 0 28px 66px rgba(0,0,0,.62); backdrop-filter: blur(18px);
+  animation: canvas-drawer-in .24s ease both;
+}
+@keyframes canvas-drawer-in {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.canvas-drawer-head {
+  flex: none; display: flex; align-items: center; gap: 10px;
+  padding: 12px 14px; border-bottom: 1px solid rgba(240,234,217,.09);
+}
+.canvas-drawer-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(12,13,17,.72); }
+.canvas-drawer-tabs button {
+  border: none; background: transparent; color: #a49d8d; border-radius: 999px;
+  padding: 6px 15px; font-size: 12.5px; letter-spacing: 2px;
+}
+.canvas-drawer-tabs button.active { color: #1a1608; font-weight: 700; background: linear-gradient(135deg,#dcb968,#a8894a); }
+.canvas-drawer-tabs button:disabled { opacity: .35; }
+.canvas-drawer-close {
+  margin-left: auto; width: 30px; height: 30px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center; background: transparent;
+  border-color: rgba(240,234,217,.13); color: #cfc9b8;
+}
+.canvas-drawer-body {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 18px 20px 26px;
+  font-size: 13px; line-height: 1.65; scrollbar-width: thin;
+}
+.canvas-field-label { display: grid; gap: 7px; color: #a49d8d; font-size: 12px; letter-spacing: 2px; }
+.gate-jump { margin-left: 8px; padding: 1px 9px; font-size: 11px; border-radius: 999px; }
+.canvas-account-line {
+  margin-top: 20px; padding-top: 14px; border-top: 1px solid rgba(240,234,217,.09);
+  display: flex; align-items: center; gap: 6px; color: #a49d8d;
+}
+.canvas-account-line a { color: #ddd6c6; }
+.canvas-account-line button { margin-left: auto; }
+
+/* 演示引导卡在画布里接管右上位置 */
+.view-canvas .guide-card {
+  top: 72px; right: 18px; bottom: auto; width: min(360px, calc(100vw - 110px));
+  border-radius: 16px; border-color: rgba(240,234,217,.14);
+  background: rgba(20,21,27,.94); padding: 20px 22px 18px;
+}
+.view-canvas .guide-card h3 { font-family: inherit; font-size: 16.5px; letter-spacing: 2px; }
+
+@media (max-width: 1180px) {
+  .canvas-meta { display: none; }
+  .view-canvas .notice-bar { max-width: calc(100vw - 120px); }
+}
+@media (max-width: 860px) {
+  .canvas-nav { display: none; }
+  .canvas-top-actions .canvas-pill:not(.icon-only) { display: none; }
+  .canvas-start-card { top: 66px; right: 12px; width: min(320px, calc(100vw - 92px)); padding: 16px 18px 14px; }
+  .canvas-start-card p { font-size: 12.5px; line-height: 1.75; }
+  .canvas-tools { left: 10px; }
+  .canvas-drawer { top: 62px; right: 10px; bottom: 72px; width: calc(100vw - 84px); }
+  .canvas-gate-capsule { right: 12px; bottom: 12px; }
+  .canvas-immersive .react-flow__minimap { display: none; }
+  .view-canvas .guide-card { top: 66px; right: 12px; left: auto; width: min(330px, calc(100vw - 92px)); }
+  .view-canvas .notice-bar { top: 60px; max-width: calc(100vw - 24px); }
+}
+
+/* 沉浸画布细节收口：通知落底部中央不压阶段标签；当前阶段金字；加节点菜单居中不溢出 */
+.view-canvas .notice-bar {
+  top: auto; bottom: 22px; max-width: min(560px, calc(100vw - 520px));
+}
+.canvas-immersive .stage-label.active { color: rgba(236,207,138,.95); }
+.canvas-immersive .stage-label.active .stage-no { color: var(--gold-bright); }
+.canvas-immersive .stage-label.active .stage-dot { background: var(--gold-bright); }
+.canvas-immersive .drama-node { border-radius: 10px; }
+.canvas-immersive .drama-node .preview { border-radius: 6px; }
+.canvas-add-menu {
+  top: 50%; transform: translateY(-50%);
+  max-height: calc(100dvh - 110px); overflow-y: auto; scrollbar-width: thin;
+}
+@media (max-width: 860px) {
+  .view-canvas .notice-bar { bottom: 76px; max-width: calc(100vw - 24px); }
+}

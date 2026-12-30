@@ -244,6 +244,14 @@ export interface CreateNodeInput {
   status?: CanvasNode["status"];
   model?: string;
   providerId?: string;
+  /** 撤销恢复删除节点时原样带回 */
+  staleReason?: string;
+  takes?: CanvasNode["takes"];
+  activeTakeIndex?: number;
+  lastCost?: number;
+  gateResults?: CanvasNode["gateResults"];
+  versions?: CanvasNode["versions"];
+  revision?: number;
 }
 
 export interface UpdateNodeInput {

@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ReactFlow, Background, Controls, MiniMap, Handle, Position,
+  ReactFlow, Background, BackgroundVariant, MiniMap, Handle, Position,
   applyNodeChanges, type Node, type Edge, type NodeChange, type Connection,
   type ReactFlowInstance,
 } from "@xyflow/react";
@@ -61,6 +61,11 @@ const GENRES = ["年代情感", "古装悬疑", "都市逆袭", "悬疑推理", 
 
 type View = "home" | "episodes" | "outline" | "canvas";
 interface GuideState { projectId: string; step: number; done: boolean }
+interface CanvasSnapshot {
+  projectId: string; label: string;
+  nodes: CanvasNode[]; edges: SanitizedProject["edges"];
+  episodeNodeIds: Record<string, string[]>;
+}
 
 function download(name: string, content: string, type = "application/json") {
   const a = document.createElement("a");
@@ -84,12 +89,12 @@ function isDemoCase(p: SanitizedProject): boolean {
 
 /* ---------------- 画布节点卡 ---------------- */
 
-function StageLabel({ data }: { data: { label: string; index?: number; count?: number } }) {
+function StageLabel({ data }: { data: { label: string; index?: number; count?: number; active?: boolean } }) {
   return (
-    <div className="stage-label">
+    <div className={`stage-label${data.active ? " active" : ""}`}>
       <span className="stage-no">{String((data.index ?? 0) + 1).padStart(2, "0")}</span>
       <span className="stage-name">{data.label}</span>
-      {typeof data.count === "number" && <span className="stage-count">{data.count}</span>}
+      <span className="stage-dot" aria-hidden />
     </div>
   );
 }
@@ -107,52 +112,87 @@ function nodeSummary(n: CanvasNode): string {
   return "";
 }
 
+/** 节点卡只留一行信息（与 Muse 版一致：图 + 类型 + 标题 + 一行 + 状态点） */
+function nodeInfoLine(n: CanvasNode, aspect: string): string {
+  const d = n.data as Record<string, unknown>;
+  const num = (k: string) => typeof d[k] === "number" ? d[k] as number : undefined;
+  const str = (k: string) => typeof d[k] === "string" && (d[k] as string).trim() ? (d[k] as string).trim() : "";
+  const arrLen = (k: string) => Array.isArray(d[k]) ? (d[k] as unknown[]).length : 0;
+  switch (n.type) {
+    case "source": {
+      const chars = num("chars"); const chapters = num("chapters");
+      if (chars || chapters) return `${chars ? `${chars} 字` : ""}${chars && chapters ? " · " : ""}${chapters ? `${chapters} 章` : ""}`;
+      break;
+    }
+    case "outline": return str("hook") || str("episodeSynopsis") || nodeSummary(n);
+    case "character": {
+      const profile = str("profile").split(/[，。；、]/).filter(Boolean).slice(0, 2).join("，");
+      return `${profile || str("role") || "角色锚点"} · 锚点 v${String(d.anchorVersion ?? 1)}`;
+    }
+    case "scene": return str("emptyShot") || str("consistencyLock") || "场景空景与光线变体";
+    case "prop": return str("variants") || str("whiteBg") || "道具变体与比例锁定";
+    case "script": {
+      const beats = arrLen("beats") || arrLen("lines");
+      return `${beats ? `${beats} 拍节拍` : "剧本节拍"} · 目标 ${num("targetSeconds") ?? 90}s`;
+    }
+    case "staging": return str("blockingSentence") || "开场站位与走位句";
+    case "segment": {
+      const dur = num("duration"); const cuts = arrLen("shots");
+      const beat = str("beatRange");
+      return `${dur ? `${dur}s` : "分镜段"}${cuts ? ` · ${cuts} 切` : ""}${beat ? ` · 认领节拍 ${beat}` : ""}`;
+    }
+    case "video": {
+      const dur = num("duration");
+      return `${dur ? `${dur}s · ` : ""}${str("aspect") || aspect} · ${n.takes.length ? `take ${n.takes.length}` : "待生成"}`;
+    }
+    case "voice": {
+      const lines = arrLen("lines");
+      return `${lines ? `${lines} 句台词` : "配音台词"}${str("voicePrompt") ? ` · ${str("voicePrompt")}` : ""}`;
+    }
+    case "editor": return `${str("aspect") || aspect} · ${str("resolution") || "720p"} 多轨时间线`;
+    case "qc": return str("checks") || "一致性 / 站位 / 台词 / 技术四项";
+    default: break;
+  }
+  return nodeSummary(n) || NODE_TYPE_LABEL[n.type];
+}
+
+const NODE_TYPE_ICON: Record<NodeType, string> = {
+  source: "▤", outline: "☰", character: "♟", scene: "⌂", prop: "◇", script: "✎",
+  staging: "◎", segment: "▦", image: "▧", video: "▶", voice: "♪", editor: "✂",
+  qc: "✓", text: "T", group: "▣",
+};
+
 function DramaNode({ data, selected }: {
   data: { node: CanvasNode; genre: string; aspect: string; projectTitle?: string };
   selected?: boolean;
 }) {
   const n = data.node;
   const preview = previewForNode(n, data.genre, data.aspect, data.projectTitle ?? "");
-  const pal = coverForGenre(data.genre, n.title);
-  const [rw, rh] = preview.ratio.split(":").map(Number);
-  const previewH = n.type === "character"
-    ? 118
-    : Math.min(150, Math.max(84, Math.round(236 * (rh / rw) * 0.62)));
+  const statusLabel = n.staleReason && n.status !== "stale" ? "待复核" : (STATUS_LABEL[n.status] ?? n.status);
+  const statusColor = n.staleReason && n.status !== "stale" ? STATUS_COLOR.stale : STATUS_COLOR[n.status];
   return (
-    <div className={`drama-node${selected ? " selected" : ""}`}>
+    <div className={`drama-node${selected ? " selected" : ""}`} title={n.staleReason || n.title}>
       <Handle type="target" position={Position.Left} />
-      <div className="preview" style={{ height: previewH }}>
+      <div className={`preview${n.type === "character" ? " character" : ""}`}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img className={preview.fit} src={preview.image} alt={`${n.title}预览图`}
           style={{ objectPosition: preview.position }} draggable={false} />
-        {n.type === "character" ? (
+        {n.type === "character" && (
           <div className="view-tags"><span>正面</span><span>侧面</span><span>背面</span></div>
-        ) : (
-          <>
-            <span className="ratio">{preview.ratio}</span>
-            <div className="cap">{preview.caption}</div>
-          </>
         )}
+        {n.type === "video" && <span className="play-badge" aria-hidden>▶</span>}
       </div>
-      {n.type === "video" && <span className="play-badge" aria-hidden>▶</span>}
-      <span className="node-status" style={{ color: STATUS_COLOR[n.status] }}>
-        <span className="status-dot" style={{ background: STATUS_COLOR[n.status] }} />
-        {STATUS_LABEL[n.status] ?? n.status}
-      </span>
       <div className="body">
         <div className="type-line">
-          <span className="type-chip">{NODE_TYPE_LABEL[n.type]}</span>
-          <span className="stage-chip">{STAGES[stageIndexForType(n.type)].label}</span>
+          <span className="type-icon" aria-hidden>{NODE_TYPE_ICON[n.type]}</span>
+          {NODE_TYPE_LABEL[n.type]}
         </div>
         <div className="title">{n.title}</div>
-        {nodeSummary(n) && <div className="summary">{nodeSummary(n)}</div>}
-        <div className="foot" style={{ borderTop: `1px solid ${pal.accent}33` }}>
-          <span>take {n.takes.length}</span>
-          <span>已花 ¥{n.lastCost.toFixed(2)}</span>
-          {n.type === "character" && <span>锚点 v{String(n.data.anchorVersion ?? 1)}</span>}
-          {n.staleReason ? <span className="warn stale">待复核</span> : null}
+        <div className="info-line">{nodeInfoLine(n, data.aspect)}</div>
+        <div className="status-line" style={{ color: statusColor }}>
+          <span className="status-dot" style={{ background: statusColor }} />
+          {statusLabel}
         </div>
-        {n.staleReason ? <div className="warn stale-reason">{n.staleReason}</div> : null}
       </div>
       <Handle type="source" position={Position.Right} />
     </div>
@@ -215,9 +255,18 @@ export default function Page() {
     aspect: "9:16", budget: 120, novel: "",
   });
   const [guide, setGuide] = useState<GuideState | null>(null);
+  const [canvasPanel, setCanvasPanel] = useState<"inspector" | "production" | "project" | null>(null);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [startImportOpen, setStartImportOpen] = useState(false);
+  const [panMode, setPanMode] = useState(true);
+  const [, setHistoryTick] = useState(0);
   const loadSeq = useRef(0);
   const rfRef = useRef<ReactFlowInstance | null>(null);
   const fitKeyRef = useRef("");
+  const historyPastRef = useRef<CanvasSnapshot[]>([]);
+  const historyFutureRef = useRef<CanvasSnapshot[]>([]);
+  const dragSnapshotRef = useRef<CanvasSnapshot | null>(null);
+  const gatesAutoKeyRef = useRef("");
 
   const offline = offlineCacheAt !== null;
   const showError = useCallback((err: unknown, prefix = "接口错误") => {
@@ -304,6 +353,119 @@ export default function Page() {
     return true;
   }, [offline]);
 
+  /* ---------- 画布撤销 / 重做（服务端快照恢复） ---------- */
+  const captureCanvas = useCallback((label: string): CanvasSnapshot | null => {
+    if (!project) return null;
+    return JSON.parse(JSON.stringify({
+      projectId: project.id, label, nodes: project.nodes, edges: project.edges,
+      episodeNodeIds: Object.fromEntries((project.episodes ?? []).map((e) => [e.id, e.nodeIds])),
+    })) as CanvasSnapshot;
+  }, [project]);
+
+  const commitHistory = useCallback((snap: CanvasSnapshot | null) => {
+    if (!snap) return;
+    historyPastRef.current = [...historyPastRef.current.slice(-49), snap];
+    historyFutureRef.current = [];
+    setHistoryTick((t) => t + 1);
+  }, []);
+
+  const restoreCanvas = useCallback(async (snap: CanvasSnapshot) => {
+    if (!project || project.id !== snap.projectId) return;
+    const curNodes = new Map(project.nodes.map((n) => [n.id, n]));
+    const targetNodes = new Map(snap.nodes.map((n) => [n.id, n]));
+    const targetEdges = new Map(snap.edges.map((e) => [e.id, e]));
+    for (const e of project.edges) {
+      if (!targetEdges.has(e.id)) await api.deleteEdge(project.id, e.id);
+    }
+    for (const n of project.nodes) {
+      if (!targetNodes.has(n.id)) await api.deleteNode(project.id, n.id);
+    }
+    for (const n of snap.nodes) {
+      if (!curNodes.has(n.id)) {
+        await api.createNode(project.id, {
+          id: n.id, type: n.type, title: n.title, lane: n.lane, position: n.position,
+          status: n.status, model: n.model, providerId: n.providerId, data: n.data,
+          staleReason: n.staleReason, takes: n.takes, activeTakeIndex: n.activeTakeIndex,
+          lastCost: n.lastCost, gateResults: n.gateResults, versions: n.versions, revision: n.revision,
+        });
+      } else {
+        const cur = curNodes.get(n.id)!;
+        const relevant = (x: CanvasNode) => JSON.stringify({
+          title: x.title, lane: x.lane, position: x.position, status: x.status,
+          model: x.model, providerId: x.providerId, data: x.data,
+        });
+        if (relevant(cur) !== relevant(n)) {
+          await api.updateNode(project.id, n.id, {
+            title: n.title, lane: n.lane, position: n.position, status: n.status,
+            model: n.model, providerId: n.providerId, data: n.data, replaceData: true,
+          });
+        }
+      }
+    }
+    const curEdgeIds = new Set(project.edges.map((e) => e.id));
+    for (const e of snap.edges) {
+      if (!curEdgeIds.has(e.id)) {
+        await api.createEdge(project.id, {
+          id: e.id, source: e.source, target: e.target, role: e.role, payload: e.payload,
+        });
+      }
+    }
+    for (const ep of project.episodes ?? []) {
+      const target = snap.episodeNodeIds[ep.id];
+      if (target && JSON.stringify(target) !== JSON.stringify(ep.nodeIds)) {
+        await api.updateEpisode(project.id, ep.id, { nodeIds: target });
+      }
+    }
+    await refresh(project.id);
+    setSelectedId((id) => id && targetNodes.has(id) ? id : null);
+    setSelectedEdgeId((id) => id && targetEdges.has(id) ? id : null);
+  }, [project, refresh]);
+
+  const undoCanvas = useCallback(async () => {
+    if (!project || !guardOnline() || busy) return;
+    const snap = historyPastRef.current[historyPastRef.current.length - 1];
+    if (!snap || snap.projectId !== project.id) return;
+    const current = captureCanvas(snap.label);
+    setBusy("撤销");
+    try {
+      historyPastRef.current = historyPastRef.current.slice(0, -1);
+      if (current) historyFutureRef.current = [...historyFutureRef.current, current];
+      setHistoryTick((t) => t + 1);
+      await restoreCanvas(snap);
+      setNotice(`已撤销：${snap.label}。`);
+    } catch (err) { showError(err, "撤销失败"); } finally { setBusy(null); }
+  }, [project, guardOnline, busy, captureCanvas, restoreCanvas, showError]);
+
+  const redoCanvas = useCallback(async () => {
+    if (!project || !guardOnline() || busy) return;
+    const snap = historyFutureRef.current[historyFutureRef.current.length - 1];
+    if (!snap || snap.projectId !== project.id) return;
+    const current = captureCanvas(snap.label);
+    setBusy("重做");
+    try {
+      historyFutureRef.current = historyFutureRef.current.slice(0, -1);
+      if (current) historyPastRef.current = [...historyPastRef.current, current];
+      setHistoryTick((t) => t + 1);
+      await restoreCanvas(snap);
+      setNotice(`已重做：${snap.label}。`);
+    } catch (err) { showError(err, "重做失败"); } finally { setBusy(null); }
+  }, [project, guardOnline, busy, captureCanvas, restoreCanvas, showError]);
+
+  useEffect(() => {
+    if (view !== "canvas") return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && e.shiftKey) { e.preventDefault(); void redoCanvas(); }
+      else if (key === "z") { e.preventDefault(); void undoCanvas(); }
+      else if (key === "y") { e.preventDefault(); void redoCanvas(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [view, undoCanvas, redoCanvas]);
+
   const episodes = useMemo(
     () => [...(project?.episodes ?? [])].sort((a, b) => a.index - b.index),
     [project],
@@ -334,6 +496,8 @@ export default function Page() {
       }
       setEpisodeId(epId);
       setSelectedId(null); setSelectedEdgeId(null); setQuote(null); setGates([]);
+      setCanvasPanel(null); setAddMenuOpen(false);
+      historyPastRef.current = []; historyFutureRef.current = []; setHistoryTick((t) => t + 1);
       fitKeyRef.current = "";
       setView(nextView);
     } catch (err) { showError(err, "打开项目失败"); } finally { setBusy(null); }
@@ -342,6 +506,7 @@ export default function Page() {
   const enterCanvas = useCallback((ep?: Episode) => {
     if (ep) setEpisodeId(ep.id);
     fitKeyRef.current = "";
+    setCanvasPanel(null); setAddMenuOpen(false);
     setView("canvas");
     if (ep && ep.nodeIds.length === 0) {
       setNotice(`第 ${ep.index} 集梗概已备、画布节点尚未单独搭建，当前显示项目级节点（第 1 集全流程）。`);
@@ -404,18 +569,26 @@ export default function Page() {
 
   const rfNodes: Node[] = useMemo(() => {
     if (!project) return [];
+    const selectedNode = visibleNodes.find((n) => n.id === selectedId);
+    const activeStage = selectedNode
+      ? stageIndexForType(selectedNode.type)
+      : STAGES.findIndex((_, i) => visibleNodes.some(
+          (n) => stageIndexForType(n.type) === i && n.status !== "completed"));
     return [
       ...STAGES.map((s, i) => ({
         id: `stage-${s.id}`, type: "stage",
-        position: { x: 48 + i * 308, y: 34 },
-        data: { label: s.label, index: i, count: visibleNodes.filter((n) => stageIndexForType(n.type) === i).length }, draggable: false, selectable: false,
-        initialWidth: 236, initialHeight: 22,
+        position: { x: 48 + i * 308, y: 16 },
+        data: {
+          label: s.label, index: i, active: i === activeStage,
+          count: visibleNodes.filter((n) => stageIndexForType(n.type) === i).length,
+        }, draggable: false, selectable: false,
+        initialWidth: 204, initialHeight: 20,
       })),
       ...visibleNodes.map((n) => ({
         id: n.id, type: "drama", position: n.position,
         data: { node: n, genre: project.meta.genre, aspect: project.meta.aspect, projectTitle: project.title },
         selected: n.id === selectedId,
-        initialWidth: 236, initialHeight: nodeHeight(n),
+        initialWidth: 204, initialHeight: nodeHeight(n),
       })),
     ];
   }, [project, visibleNodes, selectedId]);
@@ -441,13 +614,13 @@ export default function Page() {
         const isSel = e.id === selectedEdgeId;
         const highlight = incident || isSel;
         return {
-          id: e.id, source: e.source, target: e.target, type: "smoothstep",
+          id: e.id, source: e.source, target: e.target, type: "default",
           label: highlight ? REF_ROLE_LABEL[e.role] : undefined,
           animated: highlight && e.role === "beat-claim",
           selected: isSel,
           style: {
-            stroke: highlight ? "#d8b25e" : selectedId ? "rgba(154,150,138,.13)" : "rgba(154,150,138,.30)",
-            strokeWidth: highlight ? 2 : 1,
+            stroke: highlight ? "rgba(216,178,94,.92)" : selectedId ? "rgba(190,183,165,.09)" : "rgba(190,183,165,.34)",
+            strokeWidth: highlight ? 1.6 : 1,
           },
           labelStyle: { fill: "#d8b25e", fontSize: 10 },
         } satisfies Edge;
@@ -488,6 +661,10 @@ export default function Page() {
     return changed.length;
   }, []);
 
+  const onNodeDragStart = useCallback((_: unknown, node: Node) => {
+    dragSnapshotRef.current = node.id.startsWith("stage-") ? null : captureCanvas("移动节点");
+  }, [captureCanvas]);
+
   const onNodeDragStop = useCallback(async (_: unknown, node: Node) => {
     if (!project || node.id.startsWith("stage-")) return;
     if (!guardOnline()) return;
@@ -496,20 +673,24 @@ export default function Page() {
       const resolved = resolveOverlaps(withDragged);
       const count = await persistPositions(project.id, project.nodes, resolved);
       await refresh(project.id);
+      if (count > 0) commitHistory(dragSnapshotRef.current);
+      dragSnapshotRef.current = null;
       if (count > 1) setNotice("已自动避让重叠节点并保存位置到服务端。");
     } catch (err) {
       showError(err, "保存节点位置失败");
       await refresh(project.id).catch(() => undefined);
     }
-  }, [project, guardOnline, persistPositions, refresh, showError]);
+  }, [project, guardOnline, persistPositions, refresh, showError, commitHistory]);
 
   const tidyCanvas = async () => {
     if (!project || !guardOnline()) return;
+    const snap = captureCanvas("整理画布");
     setBusy("整理画布");
     try {
       const layout = layoutStageNodes(project.nodes);
       const count = await persistPositions(project.id, project.nodes, layout);
       await refresh(project.id);
+      if (count > 0) commitHistory(snap);
       fitKeyRef.current = "";
       setTimeout(() => fitCanvas(), 80);
       setNotice(count ? `已按十阶段列重排 ${count} 个节点（同列纵向避让），位置已保存到服务端。` : "画布已是阶段列布局，无需整理。");
@@ -524,52 +705,63 @@ export default function Page() {
 
   const onConnect = useCallback(async (c: Connection) => {
     if (!c.source || !c.target || !project || !guardOnline()) return;
+    const snap = captureCanvas("连线");
     try {
       const role: RefRole = "upstream";
       const edge = await api.createEdge(project.id, { source: c.source, target: c.target, role });
+      commitHistory(snap);
       setProject((p) => p && !p.edges.some((e) => e.id === edge.id) ? { ...p, edges: [...p.edges, edge] } : p);
       setNotice("已连线并保存到服务端（上游素材）。选中节点可高亮其引用线与角色标签。");
     } catch (err) { showError(err, "连线失败"); }
-  }, [project, guardOnline, showError]);
+  }, [project, guardOnline, showError, captureCanvas, commitHistory]);
 
   const deleteNodes = useCallback(async (ids: string[]) => {
     if (!project || !guardOnline() || ids.length === 0) return;
+    const snap = captureCanvas("删除节点");
     setBusy("删除节点");
     try {
       for (const id of ids) await api.deleteNode(project.id, id);
-      if (selectedId && ids.includes(selectedId)) setSelectedId(null);
+      commitHistory(snap);
+      if (selectedId && ids.includes(selectedId)) { setSelectedId(null); setCanvasPanel(null); }
       await refresh(project.id);
       setNotice(`已删除 ${ids.length} 个节点（连带连线与集内引用已由服务端清理）。`);
     } catch (err) { showError(err, "删除节点失败"); } finally { setBusy(null); }
-  }, [project, guardOnline, refresh, selectedId, showError]);
+  }, [project, guardOnline, refresh, selectedId, showError, captureCanvas, commitHistory]);
 
   const deleteEdges = useCallback(async (ids: string[]) => {
     if (!project || !guardOnline() || ids.length === 0) return;
+    const snap = captureCanvas("删除连线");
     setBusy("删除连线");
     try {
       for (const id of ids) await api.deleteEdge(project.id, id);
+      commitHistory(snap);
       setSelectedEdgeId(null);
       await refresh(project.id);
       setNotice(`已删除 ${ids.length} 条连线。`);
     } catch (err) { showError(err, "删除连线失败"); } finally { setBusy(null); }
-  }, [project, guardOnline, refresh, showError]);
+  }, [project, guardOnline, refresh, showError, captureCanvas, commitHistory]);
 
-  const addNode = async () => {
+  const addNodeAt = async (type: NodeType, position?: { x: number; y: number }) => {
     if (!project || !guardOnline()) return;
+    const snap = captureCanvas("新增节点");
     setBusy("新增节点");
     try {
       const node = await api.createNode(project.id, {
-        type: newNodeType,
-        title: `新${NODE_TYPE_LABEL[newNodeType]}节点`,
-        lane: LANE_BY_TYPE[newNodeType],
-        position: findFreeSlot(project.nodes, newNodeType),
+        type,
+        title: `新${NODE_TYPE_LABEL[type]}节点`,
+        lane: LANE_BY_TYPE[type],
+        position: position ?? findFreeSlot(project.nodes, type),
         episodeId: currentEpisode?.id,
       });
+      commitHistory(snap);
       await refresh(project.id);
-      setSelectedId(node.id);
-      setNotice(`已新增「${node.title}」到「${STAGES[stageIndexForType(newNodeType)].label}」列空位并保存到服务端。`);
+      setSelectedId(node.id); setSelectedEdgeId(null); setCanvasPanel("inspector");
+      setAddMenuOpen(false);
+      setNotice(`已新增「${node.title}」到「${STAGES[stageIndexForType(type)].label}」列并保存到服务端。`);
     } catch (err) { showError(err, "新增节点失败"); } finally { setBusy(null); }
   };
+
+  const addNode = async () => addNodeAt(newNodeType);
 
   const jumpToNode = (id: string) => {
     if (!project) return;
@@ -579,6 +771,7 @@ export default function Page() {
     }
     setSelectedId(id);
     setSelectedEdgeId(null);
+    setCanvasPanel("inspector");
     setTimeout(() => rfRef.current?.fitView({ nodes: [{ id }], padding: 0.45, duration: 500 }), 60);
   };
 
@@ -591,17 +784,29 @@ export default function Page() {
     setApiError(null);
   }, [project, guardOnline]);
 
-  const runQualityGates = useCallback(async (): Promise<GateResult[]> => {
+  const runQualityGates = useCallback(async (silent = false): Promise<GateResult[]> => {
     if (!project || !guardOnline()) return [];
-    setBusy("质量门");
+    if (!silent) setBusy("质量门");
     try {
       const r = await api.runGates(project.id);
       setGates(r.results);
       await refresh(project.id);
-      setNotice(`质量门 ${r.passed}/${r.results.length} 通过（服务端校验，结果已写回各节点）。`);
+      if (!silent) setNotice(`质量门 ${r.passed}/${r.results.length} 通过（服务端校验，结果已写回各节点）。`);
       return r.results;
-    } catch (err) { showError(err, "跑质量门失败"); return []; } finally { setBusy(null); }
+    } catch (err) {
+      if (!silent) showError(err, "跑质量门失败");
+      return [];
+    } finally { if (!silent) setBusy(null); }
   }, [project, guardOnline, refresh, showError]);
+
+  /* 进画布自动跑一遍质量门，右下胶囊显示真实通过数（如 60/60） */
+  useEffect(() => {
+    if (view !== "canvas" || !project || offline) return;
+    const key = `${project.id}:${currentEpisode?.id ?? ""}`;
+    if (gatesAutoKeyRef.current === key) return;
+    gatesAutoKeyRef.current = key;
+    void runQualityGates(true);
+  }, [view, project, currentEpisode, offline, runQualityGates]);
 
   const doQuote = useCallback(async (onlyStale = false): Promise<Quote | null> => {
     if (!project || !guardOnline()) return null;
@@ -706,6 +911,24 @@ export default function Page() {
         : `续跑结束：仍有 ${failed} 个失败，请看任务列表错误原因。`);
       if (failed === 0) setQuote(null);
     } catch (err) { showError(err, "续跑失败段失败"); } finally { setBusy(null); }
+  };
+
+  /** 右上引导卡「一键生成本集内容」：先出报价单并打开生产抽屉批准，不静默扣费 */
+  const oneClickGenerate = async () => {
+    if (!project || !guardOnline()) return;
+    const q = quote ?? await doQuote(false);
+    setCanvasPanel("production");
+    if (q && q.lines.length === 0) {
+      setNotice("本集没有待生成节点：已生成的内容不会重复报价。点节点可在检查器里单节点重生成。");
+    }
+  };
+
+  const locateCanvas = () => {
+    if (selectedId && visibleNodes.some((n) => n.id === selectedId)) {
+      rfRef.current?.fitView({ nodes: [{ id: selectedId }], padding: 0.45, duration: 500 });
+    } else {
+      fitCanvas();
+    }
   };
 
   const taskAction = async (task: Task, action: "cancel" | "retry") => {
@@ -1296,234 +1519,398 @@ export default function Page() {
         />
       )}
 
-      {/* ---------- 纵深景别画布 ---------- */}
+      {/* ---------- 全屏沉浸画布（Muse 版形态：无常驻左右栏，浮层工具） ---------- */}
       {view === "canvas" && project && (
-        <section className="canvas-layout">
-          <aside className="side-panel left">
-            <div className="panel-h">当前制作</div>
-            <div className="now-title">{stripTitle(project.title)}</div>
-            <div className="now-ep">
-              {currentEpisode ? `第 ${currentEpisode.index} 集 · ${currentEpisode.title}` : "全流程画布"}
-            </div>
-            <div className="now-meta">
-              <span className="tag">{project.meta.genre}</span>
-              <span className="tag plain">{project.meta.aspect}</span>
-              <span className="tag plain">{project.meta.episodeSeconds}s/集</span>
-              <span className="tag plain">{visibleNodes.length} 节点</span>
-            </div>
-            <div className="budget-card">
-              <div className="budget-line">
-                <span>预算 ¥{project.meta.budget}</span>
-                <span>已花 <b className="gold">¥{spent.toFixed(2)}</b></span>
-                <span>剩余 ¥{Math.max(0, project.meta.budget - spent).toFixed(2)}</span>
-              </div>
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${project.meta.budget > 0 ? Math.min(100, (spent / project.meta.budget) * 100) : 0}%` }} />
-              </div>
-              <div className="note">真实供应商生成并计费；未配置请去供应商配置页填 Key 并选用途路由。</div>
-            </div>
-            <div className="btn-row now-actions">
-              <button onClick={() => setView("episodes")}>← 分集页</button>
-              <button onClick={() => setView("outline")}>企划案</button>
-              {me?.role === "admin" && <a href="/providers"><button>供应商配置</button></a>}
-            </div>
-
-            <div className="panel-h">确认门 <span className="panel-h-sub">人工只在此出手</span></div>
-            <div className="gate-list">
-              {project.confirmGates.map((g, i) => (
-                <label key={g.id} className={`gate-row${g.approved ? " done" : ""}`}>
-                  <span className="gate-no">{String(i + 1).padStart(2, "0")}</span>
-                  <input type="checkbox" checked={g.approved} disabled={offline}
-                    onChange={(e) => void approveGate(g.id, e.target.checked).catch((err) => showError(err, "保存确认门失败"))} />
-                  <span className="gate-label">{g.label}</span>
-                  <span className={g.approved ? "ok" : "faint"}>{g.approved ? "已确认" : "待确认"}</span>
-                </label>
-              ))}
-            </div>
-
-            <details className="side-details">
-              <summary>导入小说</summary>
-              <textarea rows={4} placeholder="粘贴小说原文（识别章节数，保存到服务端）" value={novelText}
-                onChange={(e) => setNovelText(e.target.value)} />
-              <button style={{ marginTop: 6 }} disabled={!!busy || offline} onClick={() => void importNovel()}>
-                导入并登记到小说源节点
-              </button>
-            </details>
-
-            <details className="side-details">
-              <summary>供应商状态</summary>
-              {providers.length === 0 && <div className="muted">尚未配置供应商。</div>}
-              {providers.map((pr) => (
-                <div key={pr.id} className="provider-line">
-                  <span>{pr.name}</span>
-                  <span style={{ color: pr.hasKey ? "var(--ok)" : "var(--warn)" }}>
-                    {pr.hasKey ? "Key 已配置" : "未配置 Key"}
-                  </span>
+        <section className="canvas-layout canvas-immersive">
+          <div className="canvas-stage"
+            onDoubleClick={(e) => {
+              const target = e.target as HTMLElement;
+              if (target.closest(".react-flow__node, button, input, textarea, select, a, .canvas-drawer, .canvas-start-card, .canvas-topbar, .canvas-tools")) return;
+              const pos = rfRef.current?.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+              if (pos) void addNodeAt(newNodeType, { x: pos.x - 102, y: pos.y - 40 });
+            }}>
+            {/* 顶栏浮层：片名 / 集 / 预算 / 确认门收进来 */}
+            <div className="canvas-topbar">
+              <button className="canvas-back" title="回分集页" aria-label="回分集页"
+                onClick={() => setView("episodes")}>‹</button>
+              <div className="canvas-title-block">
+                <div className="canvas-title">{stripTitle(project.title)}</div>
+                <div className="canvas-subtitle">
+                  {currentEpisode ? `第 ${currentEpisode.index} 集 · ${currentEpisode.title}` : "全流程画布"}
+                  <span className="canvas-meta"> · {project.meta.genre} · {project.meta.aspect} · {project.meta.episodeSeconds}s/集 · {visibleNodes.length} 节点</span>
                 </div>
-              ))}
-              {me?.role === "admin" && (
-                <div className="note" style={{ marginTop: 6 }}>配置一次、拉模型勾选与测试连通都在<a href="/providers">供应商配置中心</a>。</div>
-              )}
-            </details>
-
-            <div className="panel-h">项目</div>
-            <div className="btn-row" style={{ marginTop: 0 }}>
-              <button disabled={offline} onClick={() => void exportFile("json").catch((e) => showError(e, "导出失败"))}>导出 JSON</button>
-              <button disabled={offline} onClick={() => void exportFile("srt").catch((e) => showError(e, "导出失败"))}>导出 SRT</button>
-            </div>
-          </aside>
-
-          <div className="canvas-stage">
-            <div className="horizon" />
-            <div className="canvas-toolbar">
-              <button disabled={!!busy || offline} onClick={() => void runQualityGates()}>质量门</button>
-              <button disabled={!!busy || offline} onClick={() => void doQuote(false)}>报价单</button>
-              <button disabled={!!busy || offline} onClick={() => void doQuote(true)}>重跑过期</button>
-              <select value={genProviderId} disabled={offline}
-                onChange={(e) => setGenProviderId(e.target.value)}
-                title="生成供应商（默认按用途路由；无 Key / 未配置会明确报错）">
-                <option value="">按用途路由</option>
-                {providers.map((pr) => (
-                  <option key={pr.id} value={pr.id}>
-                    {pr.name}{!pr.hasKey ? "（无 Key）" : ""}
-                  </option>
-                ))}
-              </select>
-              <button className="primary" disabled={!quote || !!busy || offline} onClick={() => void doGenerate()}>
-                {busy === "生成" ? "生成中…" : quote ? `批准并生成 ¥${quote.total}` : "批准并生成"}
-              </button>
-              <select value={newNodeType} disabled={offline}
-                onChange={(e) => setNewNodeType(e.target.value as NodeType)} title="新节点类型">
-                {(Object.keys(NODE_TYPE_LABEL) as NodeType[]).map((t) => (
-                  <option key={t} value={t}>{NODE_TYPE_LABEL[t]}</option>
-                ))}
-              </select>
-              <button disabled={!!busy || offline} onClick={() => void addNode()}>＋ 节点</button>
-              <button disabled={!!busy || offline} onClick={() => void tidyCanvas()}>整理画布</button>
-              <button onClick={() => fitCanvas()}>适配全图</button>
-              {failedTasks.length > 0 && (
-                <button disabled={!!busy || offline} onClick={() => void retryFailed()}>
-                  只续跑失败段（{failedTasks.length}）
+              </div>
+              <nav className="canvas-nav" aria-label="项目视图">
+                <button onClick={() => setView("episodes")}>分集</button>
+                <button onClick={() => setView("outline")}>企划案</button>
+                <button className="active" aria-current="page">画布</button>
+              </nav>
+              <div className="canvas-top-actions">
+                <button className="canvas-pill" title="预算与已花，点开项目面板"
+                  onClick={() => setCanvasPanel(canvasPanel === "project" ? null : "project")}>
+                  已花 <b>¥{spent.toFixed(2)}</b><span> / ¥{project.meta.budget}</span>
                 </button>
+                <button className="canvas-pill" title="确认门，人工只在此出手"
+                  onClick={() => setCanvasPanel(canvasPanel === "project" ? null : "project")}>
+                  确认门 {project.confirmGates.filter((g) => g.approved).length}/{project.confirmGates.length}
+                </button>
+                <button className="canvas-pill icon-only" title="项目面板：供应商、导入、导出"
+                  aria-label="项目面板"
+                  onClick={() => setCanvasPanel(canvasPanel === "project" ? null : "project")}>☰</button>
+              </div>
+            </div>
+
+            {/* 左竖排工具条：加节点 / 撤销 / 重做 / 移动 / 适配 / 定位 / 整理 */}
+            <div className="canvas-tools" role="toolbar" aria-label="画布工具">
+              <button title="新增节点" aria-label="新增节点" disabled={offline}
+                className={addMenuOpen ? "active" : ""}
+                onClick={() => setAddMenuOpen((v) => !v)}>
+                <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
+              </button>
+              <button title="撤销（Ctrl/⌘+Z）" aria-label="撤销"
+                disabled={offline || !!busy || historyPastRef.current.length === 0}
+                onClick={() => void undoCanvas()}>
+                <svg viewBox="0 0 24 24" aria-hidden><path d="M9 14 4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></svg>
+              </button>
+              <button title="重做（Ctrl/⌘+Shift+Z）" aria-label="重做"
+                disabled={offline || !!busy || historyFutureRef.current.length === 0}
+                onClick={() => void redoCanvas()}>
+                <svg viewBox="0 0 24 24" aria-hidden><path d="m15 14 5-5-5-5" /><path d="M20 9H10a6 6 0 0 0 0 12h3" /></svg>
+              </button>
+              <button title={panMode ? "移动画布（当前）· 再点切框选" : "框选模式 · 再点切移动画布"}
+                aria-label="移动画布" aria-pressed={panMode}
+                className={panMode ? "active" : ""}
+                onClick={() => setPanMode((v) => !v)}>
+                <svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M12 3l-3 3m3-3 3 3M12 21l-3-3m3 3 3-3M3 12l3-3M3 12l3 3M21 12l-3-3m3 3-3 3" /></svg>
+              </button>
+              <button title="适配全图" aria-label="适配全图" onClick={() => fitCanvas()}>
+                <svg viewBox="0 0 24 24" aria-hidden><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+              </button>
+              <button title={selected ? "定位选中节点" : "定位全图"} aria-label="定位"
+                onClick={locateCanvas}>
+                <svg viewBox="0 0 24 24" aria-hidden><circle cx="12" cy="12" r="3.2" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3" /></svg>
+              </button>
+              <button title="整理画布（按阶段列重排）" aria-label="整理画布"
+                disabled={!!busy || offline} onClick={() => void tidyCanvas()}>
+                <svg viewBox="0 0 24 24" aria-hidden><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" /></svg>
+              </button>
+              {addMenuOpen && (
+                <div className="canvas-add-menu">
+                  <div className="canvas-add-title">新增节点</div>
+                  {(Object.keys(NODE_TYPE_LABEL) as NodeType[]).map((t) => (
+                    <button key={t} disabled={!!busy || offline}
+                      onClick={() => { setNewNodeType(t); void addNodeAt(t); }}>
+                      <span aria-hidden>{NODE_TYPE_ICON[t]}</span>{NODE_TYPE_LABEL[t]}
+                      <small>{STAGES[stageIndexForType(t)].label}列</small>
+                    </button>
+                  ))}
+                  <div className="canvas-add-note">也可以双击画布空白处，在落点加「{NODE_TYPE_LABEL[newNodeType]}」节点。</div>
+                </div>
               )}
             </div>
+
             <ReactFlow
               nodes={rfNodeState} edges={rfEdges} nodeTypes={nodeTypes}
               onInit={(inst) => {
                 rfRef.current = inst;
-                requestAnimationFrame(() => inst.fitView({ padding: 0.08, maxZoom: 0.9 }));
+                requestAnimationFrame(() => inst.fitView({ padding: 0.06, maxZoom: 0.82 }));
               }}
               onNodesChange={onNodesChange} onConnect={(c) => void onConnect(c)}
+              onNodeDragStart={(e, n) => onNodeDragStart(e, n)}
               onNodeDragStop={(e, n) => void onNodeDragStop(e, n)}
-              onNodeClick={(_, n) => { if (!n.id.startsWith("stage-")) { setSelectedId(n.id); setSelectedEdgeId(null); } }}
-              onEdgeClick={(_, e) => { setSelectedEdgeId(e.id); setSelectedId(null); }}
-              onPaneClick={() => { setSelectedId(null); setSelectedEdgeId(null); }}
+              onNodeClick={(_, n) => {
+                if (!n.id.startsWith("stage-")) {
+                  setSelectedId(n.id); setSelectedEdgeId(null); setCanvasPanel("inspector");
+                }
+              }}
+              onEdgeClick={(_, e) => { setSelectedEdgeId(e.id); setSelectedId(null); setCanvasPanel("inspector"); }}
+              onPaneClick={() => {
+                setSelectedId(null); setSelectedEdgeId(null); setCanvasPanel(null); setAddMenuOpen(false);
+              }}
               onNodesDelete={(ns) => void deleteNodes(ns.filter((n) => !n.id.startsWith("stage-")).map((n) => n.id))}
               onEdgesDelete={(es) => void deleteEdges(es.map((e) => e.id))}
               nodesDraggable={!offline} nodesConnectable={!offline} edgesReconnectable={false}
-              selectionOnDrag panOnDrag={[1, 2]} minZoom={0.05} maxZoom={5} fitView
-              fitViewOptions={{ padding: 0.08, maxZoom: 0.9 }}
+              selectionOnDrag={!panMode} panOnDrag={panMode ? true : [1, 2]}
+              zoomOnDoubleClick={false}
+              minZoom={0.05} maxZoom={5} fitView
+              fitViewOptions={{ padding: 0.06, maxZoom: 0.82 }}
               proOptions={{ hideAttribution: true }}
             >
-              <Background gap={28} color="#22252f" />
-              <Controls position="bottom-left" showInteractive={false} style={{ margin: "0 0 76px 14px" }} />
-              <MiniMap pannable zoomable position="bottom-right"
-                style={{ width: 168, height: 108, margin: "0 14px 76px 0" }}
-                bgColor="#14161d" maskColor="rgba(9,10,15,.72)"
-                maskStrokeColor="rgba(216,178,94,.55)" nodeStrokeWidth={2}
-                nodeColor={(n) => n.type === "stage" ? "transparent"
-                  : STATUS_COLOR[(n.data as { node?: CanvasNode })?.node?.status ?? "idle"] ?? "#8a8578"} />
+              <Background variant={BackgroundVariant.Dots} gap={26} size={1} color="#23242a" />
+              <MiniMap pannable zoomable position="bottom-left"
+                style={{ width: 148, height: 82, margin: "0 0 18px 18px" }}
+                bgColor="#101114" maskColor="rgba(5,6,8,.58)"
+                maskStrokeColor="rgba(216,178,94,.38)" nodeStrokeWidth={0} nodeBorderRadius={3}
+                nodeColor={(n) => {
+                  if (n.type === "stage") return "transparent";
+                  const st = (n.data as { node?: CanvasNode })?.node?.status ?? "idle";
+                  return st === "completed" ? "#a8c3a0" : st === "stale" ? "#c9b18a"
+                    : st === "error" ? "#c47a6a" : st === "running" || st === "queued" ? "#d8b25e" : "#77736a";
+                }} />
             </ReactFlow>
+
             {visibleNodes.length === 0 && (
               <div className="canvas-empty">
-                本集还没有画布节点。点上方「＋ 新增节点」添加，或回分集页从第 1 集进入全流程画布。
+                本集还没有画布节点。点左侧「＋」添加，或双击空白处落点加节点；也可以回分集页从第 1 集进入全流程画布。
               </div>
             )}
-            <div className="process-rail">
-              {STAGES.map((s, i) => {
-                const count = visibleNodes.filter((n) => stageIndexForType(n.type) === i).length;
-                const active = !!selected && stageIndexForType(selected.type) === i;
-                return (
-                  <span key={s.id} style={{ display: "inline-flex", alignItems: "center" }}>
-                    {i > 0 && <span className="dot">●</span>}
-                    <button className={active ? "active" : ""} onClick={() => focusStage(i)}>
-                      {s.label}{count > 0 && <span className="rail-count">{count}</span>}
-                    </button>
-                  </span>
-                );
-              })}
-            </div>
-          </div>
 
-          <aside className="side-panel right">
-            <Inspector
-              project={project} selected={selected} selectedEdge={selectedEdge}
-              compiled={compiled} busy={busy} offline={offline} genProviderId={genProviderId}
-              onGenerate={(n) => void generateNode(n)} onBumpAnchor={() => void bumpAnchor()}
-              onDeleteNode={(id) => void deleteNodes([id])}
-              onDeleteEdge={(id) => void deleteEdges([id])}
-              onActivateTake={(id) => void activateTake(id)} onJump={jumpToNode}
-              onSaveStaging={saveStaging} onRecognizeStaging={recognizeStaging}
-            />
-            {quote && (
-              <>
-                <div className="panel-h">报价单（批准前不花钱，服务端存单）</div>
-                {quote.lines.map((l) => (
-                  <div key={l.nodeId} className="quote-line">
-                    <span>{l.title} · {l.spec}</span><span>¥{l.subtotal.toFixed(2)}</span>
+            {/* 右上「从这里开始」引导卡（演示引导激活时由演示卡接管） */}
+            {!guideActive && canvasPanel !== "inspector" && (
+              <aside className="canvas-start-card">
+                <h3>从这里开始</h3>
+                <p>
+                  一集的搭建顺序即画布列序：大纲 → 角色 → 美术 → 剧本 → 站位 → 分镜 → 生成 → 配音 → 剪辑 → QC。
+                  可以一键生成本集内容，也可以双击空白处手动加节点、拖端口连线，节拍认领与引用角色都在连线上。
+                </p>
+                <button className="primary canvas-start-primary" disabled={!!busy || offline}
+                  onClick={() => void oneClickGenerate()}>
+                  {busy === "报价" ? "出报价单中…" : "一键生成本集内容"}
+                </button>
+                <button className="canvas-start-import" disabled={offline}
+                  onClick={() => setStartImportOpen((v) => !v)}>
+                  导入小说
+                </button>
+                {startImportOpen && (
+                  <div className="canvas-start-import-box">
+                    <textarea rows={4} placeholder="粘贴小说原文（识别章节数，保存到服务端）" value={novelText}
+                      onChange={(e) => setNovelText(e.target.value)} />
+                    <button disabled={!!busy || offline || !novelText.trim()}
+                      onClick={() => void importNovel().then(() => setStartImportOpen(false))}>
+                      导入并登记到小说源节点
+                    </button>
                   </div>
-                ))}
-                <div className="quote-line" style={{ fontWeight: 700, marginTop: 6 }}>
-                  <span>合计 / 预算 ¥{quote.budget}</span><span className="gold">¥{quote.total.toFixed(2)}</span>
-                </div>
-                <div className="note">批准后按用途路由真实生成并计费；未配置供应商会明确报错，不会虚拟生成。</div>
-              </>
+                )}
+              </aside>
             )}
-            {gates.length > 0 && (
-              <>
-                <div className="panel-h">质量门结果（{gatesPassed}/{gates.length}）</div>
-                {gates.map((g, i) => (
-                  <div key={i} className={`gate-line ${g.passed ? "ok" : "err"}`}>
-                    {g.passed ? "✓" : "✗"} {g.no ? `${g.no} ` : ""}[{g.stage}] {g.name ? `${g.name}：` : ""}{g.message}
-                    {!g.passed && g.fix ? <span className="muted">（修复：{g.fix}{g.field ? ` · 字段 ${g.field}` : ""}）</span> : null}
+
+            {/* 右下质量门 + 出报价单胶囊 */}
+            <div className="canvas-gate-capsule">
+              <button className="gate-part" disabled={!!busy || offline}
+                title="跑质量门并看结果"
+                onClick={() => { setCanvasPanel("production"); void runQualityGates(); }}>
+                质量门 <b>{gates.length ? `${gatesPassed}/${gates.length}` : "—/60"}</b>
+              </button>
+              <button className="primary quote-part" disabled={!!busy || offline}
+                onClick={() => { setCanvasPanel("production"); void doQuote(false); }}>
+                {busy === "报价" ? "报价中…" : quote ? `报价单 ¥${quote.total}` : "出报价单"}
+              </button>
+            </div>
+
+            {/* 右侧滑出抽屉：检查器 / 生产 / 项目（非常驻） */}
+            {canvasPanel && (
+              <aside className="canvas-drawer" aria-label="画布抽屉">
+                <div className="canvas-drawer-head">
+                  <div className="canvas-drawer-tabs">
+                    <button className={canvasPanel === "inspector" ? "active" : ""}
+                      disabled={!selected && !selectedEdge}
+                      onClick={() => setCanvasPanel("inspector")}>检查器</button>
+                    <button className={canvasPanel === "production" ? "active" : ""}
+                      onClick={() => setCanvasPanel("production")}>生产</button>
+                    <button className={canvasPanel === "project" ? "active" : ""}
+                      onClick={() => setCanvasPanel("project")}>项目</button>
                   </div>
-                ))}
-              </>
-            )}
-            <details className="side-details" open={tasks.some((t) => t.status === "running" || t.status === "failed")}>
-              <summary>生成任务{tasks.length ? ` · ${tasks.length}` : ""}</summary>
-              <div style={{ marginTop: 12 }}>
-            {tasks.length === 0 ? <div className="muted">{offline ? "离线缓存不含任务状态" : "暂无任务"}</div> :
-              [...tasks].reverse().slice(0, 10).map((t) => (
-                <div key={t.id} style={{ marginBottom: 7 }}>
-                  <span style={{ color: t.status === "succeeded" ? "var(--ok)" : t.status === "failed" ? "var(--err)" : "var(--gold)" }}>
-                    {TASK_STATUS_LABEL[t.status]}
-                  </span>{" "}
-                  {project.nodes.find((n) => n.id === t.nodeId)?.title ?? t.nodeId ?? t.kind}
-                  <span className="muted"> · {t.providerId} · 第 {t.attempts} 次</span>
-                  {t.error && <div className="err" style={{ fontSize: 12 }}>[{t.error.code}] {t.error.message}</div>}
-                  {(t.status === "queued" || t.status === "running") && (
-                    <button style={{ marginLeft: 6, padding: "2px 8px" }} disabled={offline}
-                      onClick={() => void taskAction(t, "cancel")}>取消</button>
+                  <button className="canvas-drawer-close" aria-label="关闭抽屉"
+                    onClick={() => setCanvasPanel(null)}>✕</button>
+                </div>
+                <div className="canvas-drawer-body">
+                  {canvasPanel === "inspector" && (
+                    <Inspector
+                      project={project} selected={selected} selectedEdge={selectedEdge}
+                      compiled={compiled} busy={busy} offline={offline} genProviderId={genProviderId}
+                      onGenerate={(n) => void generateNode(n)} onBumpAnchor={() => void bumpAnchor()}
+                      onDeleteNode={(id) => void deleteNodes([id])}
+                      onDeleteEdge={(id) => void deleteEdges([id])}
+                      onActivateTake={(id) => void activateTake(id)} onJump={jumpToNode}
+                      onSaveStaging={saveStaging} onRecognizeStaging={recognizeStaging}
+                    />
                   )}
-                  {t.status === "failed" && (
-                    <button style={{ marginLeft: 6, padding: "2px 8px" }} disabled={!!busy || offline}
-                      onClick={() => void taskAction(t, "retry")}>重试</button>
+
+                  {canvasPanel === "production" && (
+                    <div>
+                      <div className="panel-h">生成与报价</div>
+                      <label className="canvas-field-label">生成供应商
+                        <select value={genProviderId} disabled={offline}
+                          onChange={(e) => setGenProviderId(e.target.value)}
+                          title="生成供应商（默认按用途路由；无 Key / 未配置会明确报错）">
+                          <option value="">按用途路由</option>
+                          {providers.map((pr) => (
+                            <option key={pr.id} value={pr.id}>
+                              {pr.name}{!pr.hasKey ? "（无 Key）" : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="btn-row">
+                        <button disabled={!!busy || offline} onClick={() => void runQualityGates()}>跑质量门</button>
+                        <button disabled={!!busy || offline} onClick={() => void doQuote(false)}>出报价单</button>
+                        <button disabled={!!busy || offline} onClick={() => void doQuote(true)}>只重跑过期</button>
+                        {failedTasks.length > 0 && (
+                          <button disabled={!!busy || offline} onClick={() => void retryFailed()}>
+                            只续跑失败段（{failedTasks.length}）
+                          </button>
+                        )}
+                      </div>
+                      {quote ? (
+                        <>
+                          <div className="panel-h">报价单（批准前不花钱，服务端存单）</div>
+                          {quote.lines.map((l) => (
+                            <div key={l.nodeId} className="quote-line">
+                              <span>{l.title} · {l.spec}</span><span>¥{l.subtotal.toFixed(2)}</span>
+                            </div>
+                          ))}
+                          <div className="quote-line" style={{ fontWeight: 700, marginTop: 6 }}>
+                            <span>合计 / 预算 ¥{quote.budget}</span><span className="gold">¥{quote.total.toFixed(2)}</span>
+                          </div>
+                          <div className="note">批准后按用途路由真实生成并计费；未配置供应商会明确报错，不会虚拟生成。</div>
+                          <button className="primary" style={{ marginTop: 12, width: "100%" }}
+                            disabled={!!busy || offline} onClick={() => void doGenerate()}>
+                            {busy === "生成" ? "生成中…" : `批准并生成 ¥${quote.total}`}
+                          </button>
+                        </>
+                      ) : (
+                        <p className="muted" style={{ lineHeight: 1.9 }}>
+                          还没有报价单。点「出报价单」按待生成节点逐项报价，批准前不花一分钱。
+                        </p>
+                      )}
+                      {gates.length > 0 && (
+                        <>
+                          <div className="panel-h">质量门结果（{gatesPassed}/{gates.length}）</div>
+                          {gates.map((g, i) => (
+                            <div key={i} className={`gate-line ${g.passed ? "ok" : "err"}`}>
+                              {g.passed ? "✓" : "✗"} {g.no ? `${g.no} ` : ""}[{g.stage}] {g.name ? `${g.name}：` : ""}{g.message}
+                              {!g.passed && g.fix ? <span className="muted">（修复：{g.fix}{g.field ? ` · 字段 ${g.field}` : ""}）</span> : null}
+                              {g.nodeId && project.nodes.some((n) => n.id === g.nodeId) && (
+                                <button className="gate-jump" onClick={() => jumpToNode(g.nodeId!)}>定位</button>
+                              )}
+                            </div>
+                          ))}
+                        </>
+                      )}
+                      <details className="side-details" open={tasks.some((t) => t.status === "running" || t.status === "failed")}>
+                        <summary>生成任务{tasks.length ? ` · ${tasks.length}` : ""}</summary>
+                        <div style={{ marginTop: 12 }}>
+                          {tasks.length === 0 ? <div className="muted">{offline ? "离线缓存不含任务状态" : "暂无任务"}</div> :
+                            [...tasks].reverse().slice(0, 10).map((t) => (
+                              <div key={t.id} style={{ marginBottom: 7 }}>
+                                <span style={{ color: t.status === "succeeded" ? "var(--ok)" : t.status === "failed" ? "var(--err)" : "var(--gold)" }}>
+                                  {TASK_STATUS_LABEL[t.status]}
+                                </span>{" "}
+                                {project.nodes.find((n) => n.id === t.nodeId)?.title ?? t.nodeId ?? t.kind}
+                                <span className="muted"> · {t.providerId} · 第 {t.attempts} 次</span>
+                                {t.error && <div className="err" style={{ fontSize: 12 }}>[{t.error.code}] {t.error.message}</div>}
+                                {(t.status === "queued" || t.status === "running") && (
+                                  <button style={{ marginLeft: 6, padding: "2px 8px" }} disabled={offline}
+                                    onClick={() => void taskAction(t, "cancel")}>取消</button>
+                                )}
+                                {t.status === "failed" && (
+                                  <button style={{ marginLeft: 6, padding: "2px 8px" }} disabled={!!busy || offline}
+                                    onClick={() => void taskAction(t, "retry")}>重试</button>
+                                )}
+                              </div>
+                            ))}
+                        </div>
+                      </details>
+                      <details className="side-details">
+                        <summary>用量账{(ledger?.entries ?? project.ledger).length ? ` · ${(ledger?.entries ?? project.ledger).length} 笔` : ""}</summary>
+                        <div style={{ marginTop: 12 }}>
+                          {(ledger?.entries ?? project.ledger).length === 0 ? <div className="muted">暂无扣费</div> :
+                            (ledger?.entries ?? project.ledger).map((l) => (
+                              <div key={l.id} className="quote-line"><span>{l.note}</span><span>¥{l.amount.toFixed(2)}</span></div>
+                            ))}
+                        </div>
+                      </details>
+                    </div>
+                  )}
+
+                  {canvasPanel === "project" && (
+                    <div>
+                      <div className="panel-h">当前制作</div>
+                      <div className="now-title">{stripTitle(project.title)}</div>
+                      <div className="now-ep">
+                        {currentEpisode ? `第 ${currentEpisode.index} 集 · ${currentEpisode.title}` : "全流程画布"}
+                      </div>
+                      <div className="now-meta">
+                        <span className="tag">{project.meta.genre}</span>
+                        <span className="tag plain">{project.meta.aspect}</span>
+                        <span className="tag plain">{project.meta.episodeSeconds}s/集</span>
+                        <span className="tag plain">{visibleNodes.length} 节点</span>
+                      </div>
+                      <div className="budget-card">
+                        <div className="budget-line">
+                          <span>预算 ¥{project.meta.budget}</span>
+                          <span>已花 <b className="gold">¥{spent.toFixed(2)}</b></span>
+                          <span>剩余 ¥{Math.max(0, project.meta.budget - spent).toFixed(2)}</span>
+                        </div>
+                        <div className="progress-track">
+                          <div className="progress-fill" style={{ width: `${project.meta.budget > 0 ? Math.min(100, (spent / project.meta.budget) * 100) : 0}%` }} />
+                        </div>
+                        <div className="note">真实供应商生成并计费；未配置请去供应商配置页填 Key 并选用途路由。</div>
+                      </div>
+                      <div className="btn-row now-actions">
+                        <button onClick={() => setView("episodes")}>← 分集页</button>
+                        <button onClick={() => setView("outline")}>企划案</button>
+                        {me?.role === "admin" && <a href="/providers"><button>供应商配置</button></a>}
+                      </div>
+
+                      <div className="panel-h">确认门 <span className="panel-h-sub">人工只在此出手</span></div>
+                      <div className="gate-list">
+                        {project.confirmGates.map((g, i) => (
+                          <label key={g.id} className={`gate-row${g.approved ? " done" : ""}`}>
+                            <span className="gate-no">{String(i + 1).padStart(2, "0")}</span>
+                            <input type="checkbox" checked={g.approved} disabled={offline}
+                              onChange={(e) => void approveGate(g.id, e.target.checked).catch((err) => showError(err, "保存确认门失败"))} />
+                            <span className="gate-label">{g.label}</span>
+                            <span className={g.approved ? "ok" : "faint"}>{g.approved ? "已确认" : "待确认"}</span>
+                          </label>
+                        ))}
+                      </div>
+
+                      <details className="side-details">
+                        <summary>导入小说</summary>
+                        <textarea rows={4} placeholder="粘贴小说原文（识别章节数，保存到服务端）" value={novelText}
+                          onChange={(e) => setNovelText(e.target.value)} />
+                        <button style={{ marginTop: 6 }} disabled={!!busy || offline} onClick={() => void importNovel()}>
+                          导入并登记到小说源节点
+                        </button>
+                      </details>
+
+                      <details className="side-details">
+                        <summary>供应商状态</summary>
+                        {providers.length === 0 && <div className="muted">尚未配置供应商。</div>}
+                        {providers.map((pr) => (
+                          <div key={pr.id} className="provider-line">
+                            <span>{pr.name}</span>
+                            <span style={{ color: pr.hasKey ? "var(--ok)" : "var(--warn)" }}>
+                              {pr.hasKey ? "Key 已配置" : "未配置 Key"}
+                            </span>
+                          </div>
+                        ))}
+                        {me?.role === "admin" && (
+                          <div className="note" style={{ marginTop: 6 }}>配置一次、拉模型勾选与测试连通都在<a href="/providers">供应商配置中心</a>。</div>
+                        )}
+                      </details>
+
+                      <div className="panel-h">项目</div>
+                      <div className="btn-row" style={{ marginTop: 0 }}>
+                        <button disabled={offline} onClick={() => void exportFile("json").catch((e) => showError(e, "导出失败"))}>导出 JSON</button>
+                        <button disabled={offline} onClick={() => void exportFile("srt").catch((e) => showError(e, "导出失败"))}>导出 SRT</button>
+                        <button disabled={offline} onClick={() => { setCanvasPanel(null); setShowCreate(true); }}>＋ 新建项目</button>
+                        <button disabled={!!busy || offline} onClick={() => void startDemo()}>▶ 开始演示</button>
+                      </div>
+                      {me && (
+                        <div className="canvas-account-line">
+                          <a href="/account"><b>{me.username}</b></a>
+                          {me.role === "admin" ? " · 管理员" : ""}
+                          <button className="ghost" onClick={() => void api.logout().then(() => { window.location.href = "/login"; })}>退出</button>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
-              ))}
-              </div>
-            </details>
-            <details className="side-details">
-              <summary>用量账{(ledger?.entries ?? project.ledger).length ? ` · ${(ledger?.entries ?? project.ledger).length} 笔` : ""}</summary>
-              <div style={{ marginTop: 12 }}>
-            {(ledger?.entries ?? project.ledger).length === 0 ? <div className="muted">暂无扣费</div> :
-              (ledger?.entries ?? project.ledger).map((l) => (
-                <div key={l.id} className="quote-line"><span>{l.note}</span><span>¥{l.amount.toFixed(2)}</span></div>
-              ))}
-              </div>
-            </details>
-          </aside>
+              </aside>
+            )}
+          </div>
         </section>
       )}
 

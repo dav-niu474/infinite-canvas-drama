@@ -157,18 +157,14 @@ export function stageIndexForType(type: NodeType): number {
   return i < 0 ? 0 : i;
 }
 
-export const NODE_W = 236;
+export const NODE_W = 204;
 export const STAGE_COL_W = 308;
 export const STAGE_X0 = 48;
 export const STAGE_Y0 = 96;
 
 export function nodeHeight(node: Pick<CanvasNode, "type">): number {
-  switch (node.type) {
-    case "character": return 268;
-    case "video": case "segment": return 238;
-    case "scene": case "image": return 222;
-    default: return 196;
-  }
+  /* 简洁节点卡：预览图 + 类型/标题/一行信息/状态点 */
+  return node.type === "character" ? 208 : 200;
 }
 
 /** 按阶段列重排：同列纵向堆叠避让，列间留白形成纵深（纯函数，不改入参） */
