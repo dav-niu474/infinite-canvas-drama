@@ -58,14 +58,16 @@ curl https://infinite-canvas-drama.<你的子域>.workers.dev/api/health
 | 供应商 Key | 不走 env，在应用「供应商配置」页填，存进 Db 文档（KV/D1） |
 | `SESSION_SECRET` | **必填**，登录会话签名密钥（Worker secret，流水线自动上传）；改它全部会话失效 |
 | `ICD_ADMIN_PASSWORD` | **必填**，预置管理员 `dada` 初始密码（Worker secret）；首次启动自动创建，改密后失效 |
-| `ICD_ALLOW_REGISTER` | 公开注册默认关，`true` 才开放（账号由管理员在账号页分配） |
+| `ICD_ALLOW_REGISTER` | 公开注册默认开（邮箱/GitHub/Google），`false` 关闭 |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub 一键登录（可选，见 docs/登录与OAuth.md） |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google 一键登录（可选，见 docs/登录与OAuth.md） |
 | `ICD_BASIC_AUTH_PASSWORD` | 可选 Basic Auth 外层门禁，默认关 |
 
 ## 安全（重要）
 
 - 应用自带登录系统：管理员 `dada` 由 `ICD_ADMIN_PASSWORD` 预置并接管演示项目《渡口》，
   项目按用户隔离，供应商配置仅管理员，未登录 API 一律 401、页面跳登录页。
-  部署后用 `dada` + 初始密码登录，到账号页改密并分配其他账号；公开注册默认关闭。
+  部署后用 `dada` + 初始密码登录，到账号页改密并分配其他账号；邮箱注册默认开放，可一键 GitHub/Google 登录。
 - 可选再加一层：`ICD_BASIC_AUTH_PASSWORD`（Basic Auth）或 Cloudflare Access。
 - Key 只存服务端存储、接口不回显；普通用户能用已配供应商发起生成（花管理员额度），
   开放注册前想清楚。

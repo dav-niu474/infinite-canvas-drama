@@ -34,10 +34,10 @@ afterAll(async () => {
 });
 
 describe("预置管理员（ICD_ADMIN_PASSWORD 注入）", () => {
-  it("首次访问自动创建 dada 管理员并接管演示项目，公开注册关", async () => {
+  it("首次访问自动创建 dada 管理员并接管演示项目，公开注册开", async () => {
     const me = (await (await meGET(req("GET", "/api/auth/me"))).json()).data;
     expect(me.hasUsers).toBe(true);
-    expect(me.allowRegister).toBe(false);
+    expect(me.allowRegister).toBe(true);
     const db = await readDb();
     expect(db.users).toHaveLength(1);
     expect(db.users[0].username).toBe("dada");

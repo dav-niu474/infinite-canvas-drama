@@ -9,6 +9,6 @@ export async function POST(req: Request) {
   return handle(async () => {
     await requireAdmin(req);
     const body = await parseBody(req);
-    return ok({ user: await createUserByAdmin(body.username, body.password, body.role) }, 201);
+    return ok({ user: await createUserByAdmin(body.username, body.password, body.role, body.email) }, 201);
   });
 }

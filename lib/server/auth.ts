@@ -8,8 +8,10 @@
  *   签名密钥 SESSION_SECRET 必填（生产）；本地开发未设置时用开发兜底密钥并告警，
  *   生产未设置则鉴权直接报错（绝不无签名放行）。
  * - 用户存 Db.users；首个注册用户 role=admin 并接管无主项目（含种子演示《渡口》）。
- * - ICD_ALLOW_REGISTER=false 关闭公开注册（已有用户时生效；首个用户始终可注册，
- *   否则新部署没人能进）。
+ * - 注册默认开放（邮箱注册 / GitHub / Google 一键注册登录，见 oauth.ts）；
+ *   ICD_ALLOW_REGISTER=false 可关闭公开注册（预置管理员 dada 不受影响）。
+ * - 邮箱唯一（小写归一）；OAuth 用户 passwordHash 为空，只能走 OAuth 登录，
+ *   可在账号页直接设置密码后改用邮箱登录。
  */
 import { ApiError } from "./http";
 import { verifySessionToken, cookieFromRequest, b64urlEncode, b64urlDecode, timingSafeEqual } from "./session";
@@ -21,15 +23,45 @@ export {
 import { readDb, updateDb, type Db } from "./store";
 import { uid } from "../types";
 
+export type OAuthProvider = "github" | "google";
+
+export interface OAuthIdentity {
+  provider: OAuthProvider;
+  providerId: string;
+}
+
 export interface UserRecord {
   id: string;
   username: string;
+  /** 邮箱（小写归一、唯一）；管理员分配的旧账号可无邮箱 */
+  email?: string;
+  /** OAuth 一键登录用户为空字符串（无密码） */
   passwordHash: string;
   role: "admin" | "user";
   createdAt: string;
+  avatarUrl?: string;
+  oauth?: OAuthIdentity[];
 }
 
-export type PublicUser = Pick<UserRecord, "id" | "username" | "role" | "createdAt">;
+export interface PublicUser {
+  id: string;
+  username: string;
+  email: string | null;
+  role: "admin" | "user";
+  createdAt: string;
+  avatarUrl: string | null;
+  /** 已绑定的登录方式：password / github / google */
+  authProviders: string[];
+}
+
+/** 邮箱归一与校验：返回小写邮箱，非法抛 400 */
+export function normalizeEmail(raw: unknown): string {
+  const email = String(raw ?? "").trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new ApiError("invalid_email", "请输入有效的邮箱地址", 400);
+  }
+  return email;
+}
 
 const PBKDF2_ITERATIONS = 100_000;
 
@@ -67,17 +99,22 @@ export async function verifyPassword(password: string, stored: string): Promise<
 /* ---------------- 用户服务 ---------------- */
 
 export function publicUser(u: UserRecord): PublicUser {
-  return { id: u.id, username: u.username, role: u.role, createdAt: u.createdAt };
+  return {
+    id: u.id, username: u.username, email: u.email ?? null, role: u.role,
+    createdAt: u.createdAt, avatarUrl: u.avatarUrl ?? null,
+    authProviders: [
+      ...(u.passwordHash ? ["password"] : []),
+      ...(u.oauth ?? []).map((o) => o.provider),
+    ],
+  };
 }
 
 /**
- * 公开注册默认关（账号由管理员分配）：仅 ICD_ALLOW_REGISTER=true 时开放；
- * 例外：无任何用户且未预置管理员密码时，允许首个用户注册成为管理员（自托管引导）。
+ * 公开注册默认开放（邮箱 / GitHub / Google 均可注册）；
+ * ICD_ALLOW_REGISTER=false 时关闭（已有账号与预置管理员登录不受影响）。
  */
-export function registrationAllowed(db: Db): boolean {
-  if (process.env.ICD_ALLOW_REGISTER === "true") return true;
-  if (process.env.ICD_ALLOW_REGISTER === "false") return false;
-  return db.users.length === 0 && !process.env.ICD_ADMIN_PASSWORD;
+export function registrationAllowed(_db?: Db): boolean {
+  return process.env.ICD_ALLOW_REGISTER !== "false";
 }
 
 let presetEnsured: Promise<void> | null = null;
@@ -113,10 +150,11 @@ export function ensurePresetAdmin(): Promise<void> {
 
 /** 管理员分配账号 */
 export async function createUserByAdmin(
-  usernameRaw: unknown, passwordRaw: unknown, roleRaw: unknown,
+  usernameRaw: unknown, passwordRaw: unknown, roleRaw: unknown, emailRaw?: unknown,
 ): Promise<PublicUser> {
   const username = String(usernameRaw ?? "").trim();
   const password = String(passwordRaw ?? "");
+  const email = emailRaw ? normalizeEmail(emailRaw) : undefined;
   if (username.length < 2 || username.length > 32) {
     throw new ApiError("invalid_username", "用户名需为 2–32 个字符", 400);
   }
@@ -126,8 +164,11 @@ export async function createUserByAdmin(
     if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
       throw new ApiError("username_taken", "用户名已被注册", 409);
     }
+    if (email && db.users.some((u) => u.email === email)) {
+      throw new ApiError("email_taken", "该邮箱已被注册，请直接登录", 409);
+    }
     const user: UserRecord = {
-      id: uid("user"), username, passwordHash,
+      id: uid("user"), username, email, passwordHash,
       role: roleRaw === "admin" ? "admin" : "user",
       createdAt: new Date().toISOString(),
     };
@@ -149,7 +190,8 @@ export async function changePassword(
   if (next.length < 8) throw new ApiError("weak_password", "新密码至少 8 位", 400);
   const db = await readDb();
   const user = db.users.find((u) => u.id === userId);
-  if (!user || !(await verifyPassword(String(currentRaw ?? ""), user.passwordHash))) {
+  // OAuth 一键登录用户尚无密码：可直接设置，之后也能邮箱登录
+  if (!user || (user.passwordHash && !(await verifyPassword(String(currentRaw ?? ""), user.passwordHash)))) {
     throw new ApiError("invalid_credentials", "当前密码错误", 401);
   }
   const passwordHash = await hashPassword(next);
@@ -159,31 +201,42 @@ export async function changePassword(
   });
 }
 
-export async function registerUser(usernameRaw: unknown, passwordRaw: unknown): Promise<PublicUser> {
+/**
+ * 注册：邮箱 + 密码为主（用户名可选，缺省取邮箱前缀并自动去重）；
+ * 兼容旧的纯用户名注册（管理员引导/测试）。邮箱与用户名均唯一。
+ */
+export async function registerUser(
+  usernameRaw: unknown, passwordRaw: unknown, emailRaw?: unknown,
+): Promise<PublicUser> {
   await ensurePresetAdmin();
-  const username = String(usernameRaw ?? "").trim();
   const password = String(passwordRaw ?? "");
-  if (username.length < 2 || username.length > 32) {
-    throw new ApiError("invalid_username", "用户名需为 2–32 个字符", 400);
-  }
   if (password.length < 8) {
     throw new ApiError("weak_password", "密码至少 8 位", 400);
   }
-  const existing = await readDb();
-  if (existing.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
-    throw new ApiError("username_taken", "用户名已被注册", 409);
+  const email = emailRaw ? normalizeEmail(emailRaw) : undefined;
+  let username = String(usernameRaw ?? "").trim();
+  if (!username && email) username = email.split("@")[0].slice(0, 32);
+  if (username.length < 2 || username.length > 32) {
+    throw new ApiError("invalid_username", "用户名需为 2–32 个字符", 400);
   }
   const passwordHash = await hashPassword(password);
   return updateDb((db) => {
     if (!registrationAllowed(db)) {
       throw new ApiError("registration_closed", "公开注册已关闭，请联系管理员", 403);
     }
+    if (email && db.users.some((u) => u.email === email)) {
+      throw new ApiError("email_taken", "该邮箱已被注册，请直接登录", 409);
+    }
+    // 邮箱注册时用户名撞名自动加后缀，不让用户卡在取名上；纯用户名注册撞名明确 409
     if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
-      throw new ApiError("username_taken", "用户名已被注册", 409);
+      if (!email) throw new ApiError("username_taken", "用户名已被注册", 409);
+      let n = 2;
+      while (db.users.some((u) => u.username.toLowerCase() === `${username}${n}`.toLowerCase())) n++;
+      username = `${username}${n}`;
     }
     const isFirst = db.users.length === 0;
     const user: UserRecord = {
-      id: uid("user"), username, passwordHash,
+      id: uid("user"), username, email, passwordHash,
       role: isFirst ? "admin" : "user",
       createdAt: new Date().toISOString(),
     };
@@ -196,17 +249,82 @@ export async function registerUser(usernameRaw: unknown, passwordRaw: unknown): 
   });
 }
 
-export async function loginUser(usernameRaw: unknown, passwordRaw: unknown): Promise<PublicUser> {
+/**
+ * OAuth 一键登录/注册建号：先按 provider 身份匹配；邮箱已验证且与现有账号
+ * 同邮箱则绑定到该账号（不新建）；否则新建普通用户（首个用户为管理员）。
+ */
+export async function findOrCreateOAuthUser(input: {
+  provider: OAuthProvider;
+  providerId: string;
+  email?: string | null;
+  emailVerified?: boolean;
+  name?: string | null;
+  avatarUrl?: string | null;
+}): Promise<PublicUser> {
   await ensurePresetAdmin();
-  const username = String(usernameRaw ?? "").trim();
+  const email = input.email ? input.email.trim().toLowerCase() : undefined;
+  return updateDb((db) => {
+    const byIdentity = db.users.find((u) =>
+      (u.oauth ?? []).some((o) => o.provider === input.provider && o.providerId === input.providerId));
+    if (byIdentity) {
+      if (input.avatarUrl && !byIdentity.avatarUrl) byIdentity.avatarUrl = input.avatarUrl;
+      if (email && !byIdentity.email) byIdentity.email = email;
+      return publicUser(byIdentity);
+    }
+    if (email && input.emailVerified) {
+      const byEmail = db.users.find((u) => u.email === email);
+      if (byEmail) {
+        byEmail.oauth = [...(byEmail.oauth ?? []), { provider: input.provider, providerId: input.providerId }];
+        if (input.avatarUrl && !byEmail.avatarUrl) byEmail.avatarUrl = input.avatarUrl;
+        return publicUser(byEmail);
+      }
+    }
+    if (!registrationAllowed(db)) {
+      throw new ApiError("registration_closed", "公开注册已关闭，请联系管理员", 403);
+    }
+    if (email && db.users.some((u) => u.email === email)) {
+      // 邮箱未验证又与现有账号冲突：不绑定、不建号，防冒用他人邮箱
+      throw new ApiError("email_taken", "该邮箱已被注册，请用邮箱密码登录", 409);
+    }
+    const base = (input.name || (email ? email.split("@")[0] : "") || input.provider)
+      .trim().slice(0, 32) || input.provider;
+    let username = base.length >= 2 ? base : `${base}-user`;
+    if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
+      let n = 2;
+      while (db.users.some((u) => u.username.toLowerCase() === `${username}${n}`.toLowerCase())) n++;
+      username = `${username}${n}`;
+    }
+    const isFirst = db.users.length === 0;
+    const user: UserRecord = {
+      id: uid("user"), username, email, passwordHash: "",
+      role: isFirst ? "admin" : "user",
+      createdAt: new Date().toISOString(),
+      avatarUrl: input.avatarUrl ?? undefined,
+      oauth: [{ provider: input.provider, providerId: input.providerId }],
+    };
+    db.users.push(user);
+    if (isFirst) {
+      for (const p of db.projects) if (!p.ownerId) p.ownerId = user.id;
+    }
+    return publicUser(user);
+  });
+}
+
+/** 登录：标识可为邮箱或用户名（管理员 dada 等旧账号继续可用） */
+export async function loginUser(identifierRaw: unknown, passwordRaw: unknown): Promise<PublicUser> {
+  await ensurePresetAdmin();
+  const identifier = String(identifierRaw ?? "").trim().toLowerCase();
   const password = String(passwordRaw ?? "");
   const db = await readDb();
-  const user = db.users.find((u) => u.username.toLowerCase() === username.toLowerCase());
-  // 用户不存在也走一次哈希校验，避免时序泄露账号是否存在
-  const ok = user
+  const user = db.users.find((u) =>
+    u.username.toLowerCase() === identifier || (u.email && u.email === identifier));
+  // 用户不存在/OAuth 无密码账号也走一次哈希校验，避免时序泄露账号是否存在
+  const ok = user?.passwordHash
     ? await verifyPassword(password, user.passwordHash)
     : await verifyPassword(password, await hashPassword("icd-dummy-password"));
-  if (!user || !ok) throw new ApiError("invalid_credentials", "用户名或密码错误", 401);
+  if (!user || !user.passwordHash || !ok) {
+    throw new ApiError("invalid_credentials", "邮箱/用户名或密码错误", 401);
+  }
   return publicUser(user);
 }
 

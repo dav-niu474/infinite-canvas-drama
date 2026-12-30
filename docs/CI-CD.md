@@ -45,7 +45,7 @@ GitHub 仓库 → **Settings → Secrets and variables → Actions → New repos
 
 往 `main` 推任意提交，或在 **Actions → Deploy to Cloudflare → Run workflow** 手动触发；
 跑绿后在 run 摘要里看部署 URL，用管理员账号 `dada` + `ICD_ADMIN_PASSWORD` 初始密码登录，
-到顶栏用户名 → 账号页修改密码；给其他人开账号也在账号页「分配账号」。公开注册默认关闭。
+到顶栏用户名 → 账号页修改密码；给其他人开账号也在账号页「分配账号」。邮箱注册默认开放，可一键 GitHub/Google 登录。
 
 ## 日常使用
 
@@ -57,7 +57,7 @@ GitHub 仓库 → **Settings → Secrets and variables → Actions → New repos
 ## 安全说明
 
 - Token 只存 GitHub Secrets，流水线日志不回显；权限只限 Workers/KV，不给 Zone/DNS 等无关权限。
-- 应用自带登录系统：管理员 `dada` 由 `ICD_ADMIN_PASSWORD` 预置并接管演示项目，账号由管理员在账号页分配，公开注册默认关（`ICD_ALLOW_REGISTER=true` 才开放）；项目按用户隔离，供应商配置仅管理员。数据库含供应商 Key，未登录 API 一律 401。
+- 应用自带登录系统：管理员 `dada` 由 `ICD_ADMIN_PASSWORD` 预置并接管演示项目，邮箱注册默认开放（`ICD_ALLOW_REGISTER=false` 可关），支持 GitHub/Google 一键登录（见 docs/登录与OAuth.md）；项目按用户隔离，供应商配置仅管理员。数据库含供应商 Key，未登录 API 一律 401。
 - `SESSION_SECRET` 随每次部署上传为 Worker secret；缺失时跳过部署。改它 = 全部会话失效需重新登录。
 - 可选外层门禁：填 `ICD_BASIC_AUTH_PASSWORD` 后全站先过 Basic Auth 再登录；不填默认关。
-- 公开注册默认关闭；确需开放给 Worker 加环境变量 `ICD_ALLOW_REGISTER=true`。
+- 公开注册默认开放；确需关闭给 Worker 加环境变量 `ICD_ALLOW_REGISTER=false`。

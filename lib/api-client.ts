@@ -311,13 +311,21 @@ export interface PollOptions {
 
 type FetchFn = typeof fetch;
 
-export interface AuthUser { id: string; username: string; role: "admin" | "user"; createdAt: string }
-export interface MeInfo { user: AuthUser | null; allowRegister: boolean; hasUsers: boolean }
+export interface AuthUser {
+  id: string; username: string; email: string | null; role: "admin" | "user";
+  createdAt: string; avatarUrl: string | null; authProviders: string[];
+}
+export interface MeInfo {
+  user: AuthUser | null; allowRegister: boolean; hasUsers: boolean;
+  /** 一键登录是否已配置（未配置时前端按钮禁用并提示） */
+  oauth: { github: boolean; google: boolean };
+}
 
 export interface ApiClient {
   me(): Promise<MeInfo>;
-  login(username: string, password: string): Promise<{ user: AuthUser }>;
-  register(username: string, password: string): Promise<{ user: AuthUser }>;
+  /** identifier 可为邮箱或用户名 */
+  login(identifier: string, password: string): Promise<{ user: AuthUser }>;
+  register(email: string, password: string, username?: string): Promise<{ user: AuthUser }>;
   logout(): Promise<{ loggedOut: boolean }>;
   listUsers(): Promise<AuthUser[]>;
   createUser(username: string, password: string, role?: "admin" | "user"): Promise<{ user: AuthUser }>;
@@ -470,8 +478,9 @@ export function createApiClient(baseUrl = "", fetchFn: FetchFn = (...a) => fetch
   const client: ApiClient = {
     health: () => request("GET", "/api/health"),
     me: () => request("GET", "/api/auth/me"),
-    login: (username, password) => request("POST", "/api/auth/login", { username, password }),
-    register: (username, password) => request("POST", "/api/auth/register", { username, password }),
+    login: (identifier, password) => request("POST", "/api/auth/login", { identifier, password }),
+    register: (email, password, username) =>
+      request("POST", "/api/auth/register", { email, password, ...(username ? { username } : {}) }),
     logout: () => request("POST", "/api/auth/logout"),
     listUsers: () => request("GET", "/api/auth/users"),
     createUser: (username, password, role) => request("POST", "/api/auth/users", { username, password, role }),

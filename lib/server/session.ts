@@ -41,6 +41,9 @@ function sessionSecret(): string {
   return "icd-dev-only-session-secret";
 }
 
+export async function hmacSign(data: string): Promise<string> {
+  return b64urlEncode(await hmac(data));
+}
 async function hmac(data: string): Promise<Uint8Array> {
   const key = await crypto.subtle.importKey(
     "raw", enc.encode(sessionSecret()), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
@@ -88,12 +91,15 @@ export function clearSessionCookieHeader(req: Request): string {
   const secure = new URL(req.url).protocol === "https:" ? "; Secure" : "";
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
 }
-export function cookieFromRequest(req: Request): string | null {
+export function cookieValue(req: Request, cookieName: string): string | null {
   const header = req.headers.get("cookie") || "";
   for (const part of header.split(";")) {
     const [name, ...rest] = part.trim().split("=");
-    if (name === SESSION_COOKIE) return rest.join("=") || null;
+    if (name === cookieName) return rest.join("=") || null;
   }
   return null;
+}
+export function cookieFromRequest(req: Request): string | null {
+  return cookieValue(req, SESSION_COOKIE);
 }
 

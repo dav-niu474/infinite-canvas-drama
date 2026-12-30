@@ -25,7 +25,7 @@ export default function AccountPage() {
       <div className="topbar">
         <div>
           <div className="brand">账号<em>管理</em></div>
-          <div className="sub">改密与账号分配 · 公开注册默认关闭</div>
+          <div className="sub">改密与账号分配 · 邮箱/GitHub/Google 均可注册登录</div>
         </div>
         <div className="spacer" />
         <a href="/"><button>← 回画布</button></a>
@@ -133,7 +133,7 @@ export default function AccountPage() {
                 <div key={u.id} className="account-user-row">
                   <span className="prov-monogram sm">{u.username.slice(0, 2)}</span>
                   <span className="account-user-name"><b>{u.username}</b>
-                    <span>{u.id === me.id ? "当前账号" : `创建于 ${new Date(u.createdAt).toLocaleString()}`}</span>
+                    <span>{[u.email, (u.authProviders ?? []).join(" / "), u.id === me.id ? "当前账号" : `创建于 ${new Date(u.createdAt).toLocaleString()}`].filter(Boolean).join(" · ")}</span>
                   </span>
                   <span className={`tag${u.role === "admin" ? "" : " plain"}`}>{u.role === "admin" ? "管理员" : "普通用户"}</span>
                 </div>

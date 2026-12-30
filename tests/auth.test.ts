@@ -148,11 +148,18 @@ describe("登录系统", () => {
     expect(await verifySessionToken(valid)).toMatchObject({ sub: admin.id });
   });
 
-  it("公开注册默认关（账号由管理员分配）", async () => {
-    const res = await registerPOST(req("POST", "/api/auth/register", { username: "carol", password: "password123" }));
-    expect(res.status).toBe(403);
+  it("公开注册默认开；ICD_ALLOW_REGISTER=false 时关闭", async () => {
     const me = (await (await meGET(req("GET", "/api/auth/me"))).json()).data;
-    expect(me.allowRegister).toBe(false);
+    expect(me.allowRegister).toBe(true);
+    process.env.ICD_ALLOW_REGISTER = "false";
+    try {
+      const res = await registerPOST(req("POST", "/api/auth/register", { email: "carol@example.com", password: "password123" }));
+      expect(res.status).toBe(403);
+      const me2 = (await (await meGET(req("GET", "/api/auth/me"))).json()).data;
+      expect(me2.allowRegister).toBe(false);
+    } finally {
+      delete process.env.ICD_ALLOW_REGISTER;
+    }
   });
 
   it("管理员分配账号 + 改密：创建用户可登录，改密后旧密码失效", async () => {

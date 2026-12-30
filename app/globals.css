@@ -574,6 +574,18 @@ pre.prompt {
 .auth-submit { width: 100%; margin-top: 26px; padding: 12px; font-size: 15px; letter-spacing: 3px; }
 .auth-switch { margin-top: 19px; text-align: center; color: var(--muted); font-size: 13px; }
 .auth-switch a { color: var(--gold-bright); text-decoration: none; margin-left: 4px; }
+.auth-oauth { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+.auth-oauth-btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 11px 8px; border-radius: 12px; font-size: 13.5px; letter-spacing: 1px;
+  color: var(--text); text-decoration: none;
+  background: rgba(243, 234, 216, .06); border: 1px solid rgba(216, 178, 94, .38);
+  transition: background .18s ease, border-color .18s ease;
+}
+.auth-oauth-btn:hover { background: rgba(216, 178, 94, .16); border-color: rgba(216, 178, 94, .65); }
+.auth-oauth-btn.disabled { opacity: .45; cursor: not-allowed; }
+.auth-divider { display: flex; align-items: center; gap: 12px; margin-top: 20px; color: var(--muted); font-size: 12px; letter-spacing: 2px; }
+.auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: rgba(216, 178, 94, .22); }
 .user-menu { display: flex; align-items: center; gap: 8px; }
 .user-menu .who { color: var(--muted); font-size: 13px; }
 .user-menu .who b { color: var(--text); font-weight: 600; }
