@@ -61,3 +61,4 @@ GitHub 仓库 → **Settings → Secrets and variables → Actions → New repos
 - `SESSION_SECRET` 随每次部署上传为 Worker secret；缺失时跳过部署。改它 = 全部会话失效需重新登录。
 - 可选外层门禁：填 `ICD_BASIC_AUTH_PASSWORD` 后全站先过 Basic Auth 再登录；不填默认关。
 - 公开注册默认开放；确需关闭给 Worker 加环境变量 `ICD_ALLOW_REGISTER=false`。
+# deploy trigger 2026-12-30T07:08:32Z
