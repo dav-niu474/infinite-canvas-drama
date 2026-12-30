@@ -151,9 +151,12 @@ describe("GitHub / Google 一键登录注册", () => {
     expect(me2.user.role).toBe("user");
     expect(me2.user.authProviders).toEqual(["github"]);
 
-    // 新用户看不到管理员的演示项目
+    // 新用户看不到管理员的演示项目，但自动获得自己的《渡口》完整副本
     const projects = (await (await projectsGET(req("GET", "/api/projects", undefined, session))).json()).data;
-    expect(projects).toHaveLength(0);
+    expect(projects).toHaveLength(1);
+    expect(projects[0].id).not.toBe("demo-dukou");
+    expect(projects[0].title).toContain("渡口");
+    expect(projects[0].nodes.length).toBeGreaterThan(0);
 
     // 再次一键登录不重复建号
     await oauthFlow("github");

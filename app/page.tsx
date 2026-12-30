@@ -6,7 +6,6 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { demoProject } from "@/lib/demo";
 import { compileSegment } from "@/lib/compiler";
 import {
   api, ApiError,
@@ -288,7 +287,9 @@ export default function Page() {
   const refresh = useCallback(async (projectId: string) => {
     const [p, l, t, provs] = await Promise.all([
       api.getProject(projectId), api.getLedger(projectId),
-      api.listProjectTasks(projectId), api.listProviders(),
+      api.listProjectTasks(projectId),
+      // 供应商状态只是摘要：拉不到也不阻塞打开项目（普通用户/接口异常时降级为空）
+      api.listProviders().catch(() => [] as SanitizedProvider[]),
     ]);
     setProject(p); setLedger(l); setTasks(t); setProviders(provs);
     setProjects((prev) => prev.some((x) => x.id === p.id)
@@ -307,9 +308,7 @@ export default function Page() {
       let list = await api.listProjects();
       if (seq !== loadSeq.current) return;
       if (list.length === 0) {
-        const created = await api.createProject(demoProject());
-        list = [created];
-        setNotice("服务端暂无项目，已创建演示集《渡口》。点海报进入分集页，或点「开始演示」走一遍完整流水线。");
+        setNotice("片单为空：点右上「新建项目」立项，或「开始演示」走一遍完整流水线。");
       } else {
         setNotice("片单已就绪：点海报进分集页；「开始演示」一键创建《长安夜行人》走 8 步引导。生成走已配置真实供应商，未配置请先去供应商配置页填 Key 并选路由。");
       }
@@ -1405,6 +1404,12 @@ export default function Page() {
         )}
         <button disabled={!!busy || offline} onClick={() => void startDemo()}>▶ 开始演示《长安夜行人》</button>
         {me?.role === "admin" && <a href="/providers"><button>供应商配置</button></a>}
+        <label className="import-btn" title="导入项目包 JSON（服务端导入，包内 Key 自动剥离）"
+          style={{ cursor: offline ? "not-allowed" : "pointer", opacity: offline ? 0.5 : 1 }}>
+          导入项目包
+          <input type="file" accept="application/json,.json" disabled={offline} style={{ display: "none" }}
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ""; }} />
+        </label>
         <button className="primary" disabled={offline} onClick={() => setShowCreate(true)}>＋ 新建项目</button>
         {me && (
           <div className="user-menu">
@@ -1437,12 +1442,6 @@ export default function Page() {
               <h2>片 单 · {projects.length} 部</h2>
               <div className="home-sub">电影推广片单 · 点海报进分集页，企划案先定方向再开拍</div>
             </div>
-            <label className="ghost" title="导入项目包 JSON（服务端导入，包内 Key 自动剥离）"
-              style={{ cursor: offline ? "not-allowed" : "pointer", fontSize: 13, padding: "8px 14px", borderRadius: 999, opacity: offline ? 0.5 : 0.85 }}>
-              导入项目包
-              <input type="file" accept="application/json,.json" disabled={offline} style={{ display: "none" }}
-                onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ""; }} />
-            </label>
           </div>
           <div className="poster-grid">
             {projects.map((p) => {

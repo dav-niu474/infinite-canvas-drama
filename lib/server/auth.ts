@@ -20,7 +20,7 @@ export {
   SESSION_COOKIE, SESSION_TTL_SECONDS, createSessionToken, verifySessionToken,
   sessionCookieHeader, clearSessionCookieHeader, cookieFromRequest,
 } from "./session";
-import { readDb, updateDb, type Db } from "./store";
+import { readDb, seedDemoProjectForUser, updateDb, type Db } from "./store";
 import { uid } from "../types";
 
 export type OAuthProvider = "github" | "google";
@@ -41,6 +41,8 @@ export interface UserRecord {
   createdAt: string;
   avatarUrl?: string;
   oauth?: OAuthIdentity[];
+  /** 演示项目《渡口》副本已种/已接管的时间；缺失=存量账号待自愈补种 */
+  demoSeededAt?: string;
 }
 
 export interface PublicUser {
@@ -140,6 +142,7 @@ export function ensurePresetAdmin(): Promise<void> {
           id: uid("user"), username, passwordHash, role: "admin",
           createdAt: new Date().toISOString(),
         };
+        user.demoSeededAt = new Date().toISOString();
         d.users.push(user);
         for (const p of d.projects) if (!p.ownerId) p.ownerId = user.id;
       });
@@ -172,7 +175,9 @@ export async function createUserByAdmin(
       role: roleRaw === "admin" ? "admin" : "user",
       createdAt: new Date().toISOString(),
     };
+    user.demoSeededAt = new Date().toISOString();
     db.users.push(user);
+    seedDemoProjectForUser(db, user.id);
     return publicUser(user);
   });
 }
@@ -240,10 +245,14 @@ export async function registerUser(
       role: isFirst ? "admin" : "user",
       createdAt: new Date().toISOString(),
     };
+    user.demoSeededAt = new Date().toISOString();
     db.users.push(user);
     if (isFirst) {
       // 首个用户（管理员）接管全部无主项目，含种子演示《渡口》
       for (const p of db.projects) if (!p.ownerId) p.ownerId = user.id;
+    } else {
+      // 新用户自动获得自己的演示《渡口》完整副本，进门即有实例数据
+      seedDemoProjectForUser(db, user.id);
     }
     return publicUser(user);
   });
@@ -302,9 +311,12 @@ export async function findOrCreateOAuthUser(input: {
       avatarUrl: input.avatarUrl ?? undefined,
       oauth: [{ provider: input.provider, providerId: input.providerId }],
     };
+    user.demoSeededAt = new Date().toISOString();
     db.users.push(user);
     if (isFirst) {
       for (const p of db.projects) if (!p.ownerId) p.ownerId = user.id;
+    } else {
+      seedDemoProjectForUser(db, user.id);
     }
     return publicUser(user);
   });

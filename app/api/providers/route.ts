@@ -4,7 +4,7 @@ import {
   type ProviderSecret, type SanitizedProvider,
 } from "@/lib/server/store";
 import { ADAPTERS } from "@/lib/server/adapters/index";
-import { requireAdmin } from "@/lib/server/auth";
+import { requireAdmin, requireUser } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -28,8 +28,19 @@ async function mergedProviders(): Promise<SanitizedProvider[]> {
   return list;
 }
 
+/**
+ * 供应商列表：管理员拿全量脱敏配置；普通用户拿只读摘要（名称/用途/是否已配 Key），
+ * 不含 baseUrl/script 等配置细节。打开项目要读供应商状态，普通用户不应被 403 阻塞整页。
+ */
 export async function GET(req: Request) {
-  return handle(async () => { await requireAdmin(req); return ok(await mergedProviders()); });
+  return handle(async () => {
+    const user = await requireUser(req);
+    const providers = await mergedProviders();
+    if (user.role === "admin") return ok(providers);
+    return ok(providers.map((p) => ({
+      ...p, channel: "", group: "", script: "", baseUrl: undefined,
+    })));
+  });
 }
 
 /**

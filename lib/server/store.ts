@@ -195,6 +195,33 @@ export function blankProject(input: { title?: string; meta?: Partial<Project["me
   });
 }
 
+/**
+ * 给新用户种一份自己的演示项目《渡口》完整副本（新 id、ownerId=该用户）。
+ * 种子演示 demo-dukou 只归首个管理员，后续用户靠这份副本进门即有完整实例数据，
+ * 与他人副本互不影响（节点 id 相同无妨，访问校验按项目归属判定）。
+ */
+export function seedDemoProjectForUser(db: Db, userId: string): Project {
+  const demo = normalizeProject({ ...demoProject(), id: uid("project"), ownerId: userId });
+  db.projects.push(demo);
+  return demo;
+}
+
+/**
+ * 存量账号自愈：从未种过演示（demoSeededAt 缺失）且名下无项目时补种一份；
+ * 已有项目的只补标记。种过之后用户删光项目不会复活。
+ */
+export async function ensureUserDemoProject(userId: string): Promise<void> {
+  const db = await readDb();
+  const user = db.users.find((u) => u.id === userId);
+  if (!user || user.demoSeededAt) return;
+  await updateDb((d) => {
+    const u = d.users.find((x) => x.id === userId);
+    if (!u || u.demoSeededAt) return;
+    if (!d.projects.some((p) => p.ownerId === userId)) seedDemoProjectForUser(d, userId);
+    u.demoSeededAt = new Date().toISOString();
+  });
+}
+
 export function sanitizeProvider(cfg: ProviderConfig, secret?: ProviderSecret): SanitizedProvider {
   return {
     ...cfg,

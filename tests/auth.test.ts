@@ -106,7 +106,7 @@ describe("登录系统", () => {
     expect(out.headers.get("set-cookie")).toContain("Max-Age=0");
   });
 
-  it("多用户隔离：普通用户看不到管理员项目、直达 404、供应商接口 403", async () => {
+  it("多用户隔离：普通用户看不到管理员项目、直达 404；自带演示副本；供应商只读摘要", async () => {
     process.env.ICD_ALLOW_REGISTER = "true";
     const res = await registerPOST(req("POST", "/api/auth/register", { username: "alice", password: "password123" }));
     delete process.env.ICD_ALLOW_REGISTER;
@@ -115,21 +115,38 @@ describe("登录系统", () => {
     userCookie = cookieOf(res);
 
     const list = (await (await projectsGET(req("GET", "/api/projects", undefined, userCookie))).json()).data;
-    expect(list).toHaveLength(0);
+    // 新用户自动获得自己的《渡口》完整副本（新 id），看不到管理员那份
+    expect(list).toHaveLength(1);
+    expect(list[0].title).toContain("渡口");
+    expect(list[0].id).not.toBe(adminProjectId);
+    expect(list[0].nodes.length).toBeGreaterThan(0);
+    const ownDemo = await projectGET(
+      req("GET", `/api/projects/${list[0].id}`, undefined, userCookie), ctx({ id: list[0].id }),
+    );
+    expect(ownDemo.status).toBe(200);
 
     const direct = await projectGET(
       req("GET", `/api/projects/${adminProjectId}`, undefined, userCookie), ctx({ id: adminProjectId }),
     );
     expect(direct.status).toBe(404);
 
+    // 普通用户拿供应商只读摘要（打开项目不被 403 阻塞），无配置细节与 Key
     const providers = await providersGET(req("GET", "/api/providers", undefined, userCookie));
-    expect(providers.status).toBe(403);
+    expect(providers.status).toBe(200);
+    const provList = (await providers.json()).data;
+    expect(Array.isArray(provList)).toBe(true);
+    for (const pr of provList) {
+      expect(pr.apiKey).toBe("");
+      expect(pr.script).toBe("");
+      expect(pr.baseUrl).toBeUndefined();
+      expect(typeof pr.hasKey).toBe("boolean");
+    }
 
     // 自己建的项目自己可见，管理员列表不含它
     const created = await projectsPOST(req("POST", "/api/projects", { title: "Alice 的剧" }, userCookie));
     expect(created.status).toBe(201);
     const aliceList = (await (await projectsGET(req("GET", "/api/projects", undefined, userCookie))).json()).data;
-    expect(aliceList).toHaveLength(1);
+    expect(aliceList).toHaveLength(2); // 演示副本 + 自己建的
     const adminList = (await (await projectsGET(req("GET", "/api/projects", undefined, adminCookie))).json()).data;
     expect(adminList.some((p: any) => p.title === "Alice 的剧")).toBe(false);
   });
