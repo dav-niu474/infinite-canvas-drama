@@ -325,7 +325,7 @@ export default function Page() {
   const [gates, setGates] = useState<GateResult[]>([]);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [notice, setNotice] = useState("正在连接服务接口…");
+  const [notice, setNotice] = useState("");
   const [apiError, setApiError] = useState<string | null>(null);
   const [offlineCacheAt, setOfflineCacheAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -411,11 +411,7 @@ export default function Page() {
     try {
       let list = await api.listProjects();
       if (seq !== loadSeq.current) return;
-      if (list.length === 0) {
-        setNotice("片单为空：点右上「新建项目」立项，或「开始演示」走一遍完整流水线。");
-      } else {
-        setNotice("片单已就绪：点海报进分集页；「开始演示」一键创建《长安夜行人》走 8 步引导。生成走已配置真实供应商，未配置请先去供应商配置页填 Key 并选路由。");
-      }
+      setNotice("");
       setProjects(list);
       setApiError(null);
       setOfflineCacheAt(null);
@@ -440,7 +436,7 @@ export default function Page() {
       }
     } catch (err) {
       if (seq !== loadSeq.current) return;
-      showError(err, "API 不可用");
+      showError(err, "连接失败");
       try {
         const raw = localStorage.getItem(LS_CACHE_KEY);
         if (raw) {
@@ -455,7 +451,7 @@ export default function Page() {
             setEpisodeId(route.episodeId ?? "ep1");
             setView(route.view);
           }
-          setNotice(`API 不可用，当前显示 ${new Date(cache.savedAt).toLocaleString()} 的 localStorage 离线缓存（只读，写操作已禁用）。恢复服务后点「重新连接」。`);
+          setNotice(`暂时连不上服务，正在显示 ${new Date(cache.savedAt).toLocaleString()} 保存的离线内容（只读）。恢复后点「重新连接」。`);
         }
       } catch { /* 缓存损坏则只显示错误 */ }
     } finally {
@@ -473,7 +469,7 @@ export default function Page() {
 
   const guardOnline = useCallback((): boolean => {
     if (offline) {
-      setNotice("当前是离线缓存（只读）：API 不可用，写操作已禁用。请恢复服务后点「重新连接」，不要在本地改数据。");
+      setNotice("当前为离线只读模式，暂时无法修改。恢复连接后点「重新连接」。");
       return false;
     }
     return true;
@@ -679,7 +675,7 @@ export default function Page() {
       setProjects(await api.listProjects());
       setShowCreate(false);
       await openProject(created.id, "episodes");
-      setNotice(`《${stripTitle(title)}》已立项：封面配色与宣传语按「${form.genre}」自动生成，五件套与 ${form.episodes} 集梗概为模板初稿，可在大纲页编辑；配置文本供应商后可真实拆解。`);
+      setNotice(`《${stripTitle(title)}》已立项：封面配色与宣传语按「${form.genre}」自动生成，五件套与 ${form.episodes} 集梗概已生成初稿，可在企划案编辑。`);
     } catch (err) { showError(err, "新建项目失败"); } finally { setBusy(null); }
   };
 
@@ -697,13 +693,13 @@ export default function Page() {
       await openProject(target.id, "episodes");
       setNotice(existing
         ? "已回到未完成的演示案例《长安夜行人》，引导从第 1 步重新开始（已完成的操作不会重复扣费）。"
-        : "演示案例《长安夜行人》已创建：12 集悬疑、裴行之/沈砚/老刘、长安夜街、铜更牌。跟着右下角引导走 8 步，生成步走已配置真实供应商，未配置会停下引导配置。");
+        : "演示案例《长安夜行人》已创建：12 集悬疑、裴行之/沈砚/老刘、长安夜街、铜更牌。跟着右下角引导走 8 步，生成走已配置的供应商，未配置时会停下引导配置。");
     } catch (err) { showError(err, "开始演示失败"); } finally { setBusy(null); }
   };
 
   const deleteProjectById = async (p: SanitizedProject) => {
     if (!guardOnline()) return;
-    if (!window.confirm(`删除项目《${stripTitle(p.title)}》？服务端项目与任务将一并删除，不可恢复。`)) return;
+    if (!window.confirm(`删除项目《${stripTitle(p.title)}》？项目与生成任务将一并删除，不可恢复。`)) return;
     setBusy("删除项目");
     try {
       await api.deleteProject(p.id);
@@ -824,7 +820,7 @@ export default function Page() {
       await refresh(project.id);
       if (count > 0) commitHistory(dragSnapshotRef.current);
       dragSnapshotRef.current = null;
-      if (count > 1) setNotice("已自动避让重叠节点并保存位置到服务端。");
+      if (count > 1) setNotice("已自动避让重叠节点，位置已保存。");
     } catch (err) {
       showError(err, "保存节点位置失败");
       await refresh(project.id).catch(() => undefined);
@@ -842,7 +838,7 @@ export default function Page() {
       if (count > 0) commitHistory(snap);
       fitKeyRef.current = "";
       setTimeout(() => fitCanvas(), 80);
-      setNotice(count ? `已按十阶段列重排 ${count} 个节点（同列纵向避让），位置已保存到服务端。` : "画布已是阶段列布局，无需整理。");
+      setNotice(count ? `已按十阶段列重排 ${count} 个节点（同列纵向避让），位置已保存。` : "画布已是阶段列布局，无需整理。");
     } catch (err) { showError(err, "整理画布失败"); } finally { setBusy(null); }
   };
 
@@ -860,7 +856,7 @@ export default function Page() {
       const edge = await api.createEdge(project.id, { source: c.source, target: c.target, role });
       commitHistory(snap);
       setProject((p) => p && !p.edges.some((e) => e.id === edge.id) ? { ...p, edges: [...p.edges, edge] } : p);
-      setNotice("已连线并保存到服务端（上游素材）。选中节点可高亮其引用线与角色标签。");
+      setNotice("已连线。选中节点可高亮其引用线与角色标签。");
     } catch (err) { showError(err, "连线失败"); }
   }, [project, guardOnline, showError, captureCanvas, commitHistory]);
 
@@ -873,7 +869,7 @@ export default function Page() {
       commitHistory(snap);
       if (selectedId && ids.includes(selectedId)) { setSelectedId(null); setCanvasPanel(null); }
       await refresh(project.id);
-      setNotice(`已删除 ${ids.length} 个节点（连带连线与集内引用已由服务端清理）。`);
+      setNotice(`已删除 ${ids.length} 个节点（相关连线已一并清理）。`);
     } catch (err) { showError(err, "删除节点失败"); } finally { setBusy(null); }
   }, [project, guardOnline, refresh, selectedId, showError, captureCanvas, commitHistory]);
 
@@ -906,7 +902,7 @@ export default function Page() {
       await refresh(project.id);
       setSelectedId(node.id); setSelectedEdgeId(null); setCanvasPanel("inspector");
       setAddMenuOpen(false);
-      setNotice(`已新增「${node.title}」到「${STAGES[stageIndexForType(type)].label}」列并保存到服务端。`);
+      setNotice(`已新增「${node.title}」到「${STAGES[stageIndexForType(type)].label}」列。`);
     } catch (err) { showError(err, "新增节点失败"); } finally { setBusy(null); }
   };
 
@@ -940,7 +936,7 @@ export default function Page() {
       const r = await api.runGates(project.id);
       setGates(r.results);
       await refresh(project.id);
-      if (!silent) setNotice(`质量门 ${r.passed}/${r.results.length} 通过（服务端校验，结果已写回各节点）。`);
+      if (!silent) setNotice(`质量门 ${r.passed}/${r.results.length} 通过。`);
       return r.results;
     } catch (err) {
       if (!silent) showError(err, "跑质量门失败");
@@ -964,7 +960,7 @@ export default function Page() {
       const q = await api.createQuote(project.id, { onlyStale });
       setQuote(q);
       setNotice(q.lines.length
-        ? `报价单已出（服务端存单）：${q.lines.length} 项合计 ¥${q.total}（预算 ¥${q.budget}），批准后按用途路由真实生成并计费；未配置供应商会明确报错。`
+        ? `报价单已出：${q.lines.length} 项合计 ¥${q.total}（预算 ¥${q.budget}），批准后开始生成并计费。`
         : "没有待生成节点（已生成的不会重复报价）。");
       return q;
     } catch (err) { showError(err, "出报价单失败"); return null; } finally { setBusy(null); }
@@ -987,7 +983,7 @@ export default function Page() {
       const result = await api.approveQuote(project.id, q.id, { providerId: providerId || undefined, wait: false });
       mergeTasks(result.tasks);
       if (result.alreadyExecuted) {
-        setNotice("该报价已执行过（幂等），不会重复扣费。");
+        setNotice("该报价已执行过，不会重复扣费。");
         setQuote(null);
         await refresh(project.id);
         return true;
@@ -998,7 +994,7 @@ export default function Page() {
         setNotice("报价无待生成项，已标记执行。");
         return true;
       }
-      setNotice(`已批准，${result.tasks.length} 个生成任务排队中（${providerId ? `供应商 ${providerId}` : "按用途路由"}），轮询进度中…`);
+      setNotice(`已批准，${result.tasks.length} 个生成任务排队中…`);
       const done = await api.waitForProjectTasks(
         project.id, { batchId: `batch-${q.id}` },
         { intervalMs: 700, onUpdate: (ts) => {
@@ -1032,7 +1028,7 @@ export default function Page() {
     try {
       const task = await api.generate(project.id, { nodeId: node.id, providerId: providerOverride ?? (genProviderId || undefined), wait: false });
       mergeTasks([task]);
-      setNotice(`节点「${node.title}」生成任务已创建（${TASK_STATUS_LABEL[task.status]}），轮询中…`);
+      setNotice(`节点「${node.title}」生成任务已创建（${TASK_STATUS_LABEL[task.status]}）…`);
       const done = await api.waitForTask(task.id, { intervalMs: 700, onUpdate: mergeTasks });
       await refresh(project.id);
       setNotice(done.status === "succeeded"
@@ -1048,7 +1044,7 @@ export default function Page() {
       const retried = await api.retryFailedTasks(project.id, { wait: false });
       if (retried.length === 0) { setNotice("没有失败任务需要续跑。"); return; }
       mergeTasks(retried);
-      setNotice(`已重新入队 ${retried.length} 个失败任务，轮询中…`);
+      setNotice(`已重新提交 ${retried.length} 个失败任务…`);
       const done = await api.waitForProjectTasks(
         project.id, { taskIds: retried.map((t) => t.id) },
         { intervalMs: 700, onUpdate: mergeTasks },
@@ -1091,7 +1087,7 @@ export default function Page() {
         const done = await api.waitForTask(task.id, { intervalMs: 700, onUpdate: mergeTasks });
         setNotice(`任务重试结束：${TASK_STATUS_LABEL[done.status]}${done.error ? ` [${done.error.code}] ${done.error.message}` : ""}`);
       } else {
-        setNotice("任务已取消（迟到结果会被服务端丢弃，不入账）。");
+        setNotice("任务已取消，不会入账。");
       }
       await refresh(project.id);
     } catch (err) { showError(err, action === "cancel" ? "取消任务失败" : "重试任务失败"); }
@@ -1106,7 +1102,7 @@ export default function Page() {
         data: { anchorVersion: v, anchor: `正面全身锚点图 v${v}` },
       });
       await refresh(project.id);
-      setNotice(`锚点已更新到 v${v}，服务端已把下游标过期。用「只重跑过期」报价，报价只算受影响批。`);
+      setNotice(`锚点已更新到 v${v}，下游已标过期。用「只重跑过期」报价，报价只算受影响批。`);
     } catch (err) { showError(err, "更新锚点失败"); } finally { setBusy(null); }
   };
 
@@ -1127,7 +1123,7 @@ export default function Page() {
       const sceneTake = scene && scene.activeTakeIndex >= 0 ? scene.takes[scene.activeTakeIndex] : undefined;
       const imageUrl = sceneTake?.output && /^(https?:|data:)/.test(sceneTake.output) ? sceneTake.output : undefined;
       if (!imageUrl) {
-        setNotice("识图未配置场景图：请先用生图供应商生成场景空景图，再认图。未配置真实多模态模型时也不会推算草稿。");
+        setNotice("识图未配置场景图：请先用生图供应商生成场景空景图，再认图。未配置多模态模型时无法识图。");
         return;
       }
       const r = await api.recognizeStaging(project.id, { imageUrl });
@@ -1142,7 +1138,7 @@ export default function Page() {
     if (!project) return;
     if (kind === "json") download(`${project.id}.project.json`, await api.exportProject(project.id));
     else download(`${project.id}.srt`, await api.exportSrt(project.id), "text/plain");
-    setNotice(kind === "json" ? "项目包已从服务端导出（脱敏，不含任何 Key）。" : "字幕 SRT 已从服务端导出。");
+    setNotice(kind === "json" ? "项目包已导出（不含任何 Key）。" : "字幕 SRT 已导出。");
   }, [project]);
 
   const importFile = async (file: File) => {
@@ -1153,7 +1149,7 @@ export default function Page() {
       const created = await api.importProject(pkg);
       setProjects(await api.listProjects());
       await openProject(created.id, "episodes");
-      setNotice(`项目包已导入服务端：「${created.title}」（id 冲突时服务端已换新 id，包内 Key 已剥离）。`);
+      setNotice(`项目包已导入：「${created.title}」（包内 Key 已自动去除）。`);
     } catch (err) { showError(err, "导入项目包失败"); } finally { setBusy(null); }
   };
 
@@ -1162,7 +1158,7 @@ export default function Page() {
     try {
       await api.activateTake(project.id, selected.id, takeId);
       await refresh(project.id);
-      setNotice("已切换当前启用 take（服务端保存）。");
+      setNotice("已切换当前启用版本。");
     } catch (err) { showError(err, "切换 take 失败"); }
   };
 
@@ -1193,7 +1189,7 @@ export default function Page() {
       const impact = after ? pitchImpact(after) : null;
       setNotice(locked
         ? `已保存，企划案升为 v${version + 1}：该件确认已重置、骨架门回退待重新拍板${impact && impact.staleNodes.length ? `，${impact.staleNodes.length} 个下游节点已过期，重跑预估 ¥${impact.rerunEstimate.toFixed(2)}` : ""}。`
-        : "已保存到大纲节点（服务端落盘）。");
+        : "已保存到大纲节点。");
     } catch (err) { showError(err, "保存企划案失败"); } finally { setBusy(null); }
   };
 
@@ -1404,7 +1400,7 @@ export default function Page() {
     try {
       await api.updateNode(project.id, selected.id, { title: next });
       await refresh(project.id);
-      setNotice(`节点已改名为「${next}」（服务端保存）。`);
+      setNotice(`节点已改名为「${next}」。`);
     } catch (err) { showError(err, "节点改名失败"); } finally { setBusy(null); }
   };
 
@@ -1414,7 +1410,7 @@ export default function Page() {
     try {
       await api.updateNode(project.id, selected.id, { data: patch });
       await refresh(project.id);
-      setNotice("设定已保存到服务端；受影响的下游会按过期规则标待复核。");
+      setNotice("设定已保存；受影响的下游已标待复核。");
     } catch (err) { showError(err, "保存设定失败"); } finally { setBusy(null); }
   };
 
@@ -1430,7 +1426,7 @@ export default function Page() {
         projectId: project.id, confirmQuote,
       });
       if (r.requiresQuote && r.quote) {
-        setNotice(`资产图重生成报价 ¥${r.quote.total.toFixed(2)}（${r.quote.model} · ${r.quote.spec}），确认后才真实生成计费。`);
+        setNotice(`资产图重生成报价 ¥${r.quote.total.toFixed(2)}（${r.quote.model} · ${r.quote.spec}），确认后才生成计费。`);
       } else if (r.candidate) {
         setNotice(`新版候选已生成（${r.candidate.model}，¥${r.candidate.cost.toFixed(2)}），尚未落库：对比后选「用新版」才替换。`);
       }
@@ -1492,11 +1488,11 @@ export default function Page() {
         <div style={{ maxWidth: 560, textAlign: "center" }}>
           <div style={{ display: "flex", justifyContent: "center" }}><Brand large /></div>
           {loading
-            ? <p className="muted">正在连接服务接口（GET /api/projects）…</p>
+            ? <p className="muted">正在加载…</p>
             : (
               <>
-                <p className="err">{apiError ?? "API 不可用，且没有离线缓存可显示。"}</p>
-                <p className="muted">请确认服务已启动（npm run dev / npm start），然后重新连接。不会用本地假数据冒充服务端项目。</p>
+                <p className="err">{apiError ?? "暂时连不上服务，也没有离线内容可显示。"}</p>
+                <p className="muted">请稍后重新连接。</p>
                 <button className="primary" onClick={() => void load()}>重新连接</button>
               </>
             )}
@@ -1537,7 +1533,7 @@ export default function Page() {
         )}
         <button disabled={!!busy || offline} onClick={() => void startDemo()}>▶ 开始演示《长安夜行人》</button>
         {me?.role === "admin" && <a href="/providers"><button>供应商配置</button></a>}
-        <label className="import-btn" title="导入项目包 JSON（服务端导入，包内 Key 自动剥离）"
+        <label className="import-btn" title="导入项目包 JSON（包内 Key 自动去除）"
           style={{ cursor: offline ? "not-allowed" : "pointer", opacity: offline ? 0.5 : 1 }}>
           导入项目包
           <input type="file" accept="application/json,.json" disabled={offline} style={{ display: "none" }}
@@ -1556,16 +1552,18 @@ export default function Page() {
         <div className="banner-error">
           <span style={{ flex: 1 }}>
             {offline
-              ? `⚠ API 不可用：当前为 ${new Date(offlineCacheAt!).toLocaleString()} 的 localStorage 离线缓存（只读）。${apiError ?? ""}`
+              ? `⚠ 暂时连不上服务：正在显示 ${new Date(offlineCacheAt!).toLocaleString()} 保存的离线内容（只读）。`
               : `⚠ ${apiError}`}
           </span>
           <button onClick={() => void load()}>重新连接</button>
           {!offline && <button onClick={() => setApiError(null)}>关闭</button>}
         </div>
       )}
-      <div className="notice-bar">
-        <span className="notice" title={notice}>{busy ? `${busy}中… ` : ""}{notice}</span>
-      </div>
+      {(notice || busy) && (
+        <div className="notice-bar">
+          <span className="notice" title={notice}>{busy ? `${busy}中… ` : ""}{notice}</span>
+        </div>
+      )}
 
       {/* ---------- 项目首页片单 ---------- */}
       {view === "home" && (
@@ -1977,7 +1975,7 @@ export default function Page() {
                       </div>
                       {quote ? (
                         <>
-                          <div className="panel-h">报价单（批准前不花钱，服务端存单）</div>
+                          <div className="panel-h">报价单（批准前不花钱）</div>
                           {quote.lines.map((l) => (
                             <div key={l.nodeId} className="quote-line">
                               <span>{l.title} · {l.spec}</span><span>¥{l.subtotal.toFixed(2)}</span>
@@ -1986,7 +1984,7 @@ export default function Page() {
                           <div className="quote-line" style={{ fontWeight: 700, marginTop: 6 }}>
                             <span>合计 / 预算 ¥{quote.budget}</span><span className="gold">¥{quote.total.toFixed(2)}</span>
                           </div>
-                          <div className="note">批准后按用途路由真实生成并计费；未配置供应商会明确报错，不会虚拟生成。</div>
+                          <div className="note">批准后开始生成并计费；未配置供应商时会提示先配置。</div>
                           <button className="primary" style={{ marginTop: 12, width: "100%" }}
                             disabled={!!busy || offline} onClick={() => void doGenerate()}>
                             {busy === "生成" ? "生成中…" : `批准并生成 ¥${quote.total}`}
@@ -2068,7 +2066,7 @@ export default function Page() {
                         <div className="progress-track">
                           <div className="progress-fill" style={{ width: `${project.meta.budget > 0 ? Math.min(100, (spent / project.meta.budget) * 100) : 0}%` }} />
                         </div>
-                        <div className="note">真实供应商生成并计费；未配置请去供应商配置页填 Key 并选用途路由。</div>
+                        <div className="note">生成并计费；未配置请先去供应商配置页填 Key 并选路由。</div>
                       </div>
                       <div className="btn-row now-actions">
                         <button onClick={() => navigate("episodes")}>← 分集页</button>
@@ -2140,7 +2138,7 @@ export default function Page() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3>新建项目</h3>
             <div className="muted" style={{ fontSize: 13 }}>
-              按题材自动匹配海报、宣传语与五件套模板初稿（可编辑，配置文本供应商后可真实拆解）；粘贴小说原文后梗概会引用开篇。
+              按题材自动匹配海报、宣传语与五件套初稿（可编辑）；粘贴小说原文后梗概会引用开篇。
             </div>
             <div className="cover-preview">
               <div className="cover-mini">
@@ -2174,7 +2172,7 @@ export default function Page() {
               <label>预算（元）<input type="number" min={0} value={form.budget}
                 onChange={(e) => setForm({ ...form, budget: Number(e.target.value) })} /></label>
               <label className="wide">小说原文粘贴（可选）
-                <textarea rows={5} value={form.novel} placeholder="粘贴小说原文或节选，保存到服务端小说源节点"
+                <textarea rows={5} value={form.novel} placeholder="粘贴小说原文或节选"
                   onChange={(e) => setForm({ ...form, novel: e.target.value })} /></label>
             </div>
             <div className="btn-row" style={{ justifyContent: "flex-end" }}>
@@ -2194,7 +2192,7 @@ export default function Page() {
             <>
               <div className="step-no">演示完成 · 《长安夜行人》</div>
               <h3>一条流水线走通了</h3>
-              <p>立项 → 拍板骨架 → 定锚点 → 质量门 → 报价批准 → 真实生成 → 剪辑计划与质量门 → 导出项目包与字幕（成片合成未接通）。</p>
+              <p>立项 → 拍板骨架 → 定锚点 → 质量门 → 报价批准 → 生成 → 剪辑计划与质量门 → 导出项目包与字幕（成片合成未接通）。</p>
               <div className="summary-grid">
                 <div className="cell"><div className="v">¥{spent.toFixed(2)}</div><div className="k">总费用</div></div>
                 <div className="cell">
@@ -2233,7 +2231,7 @@ export default function Page() {
                 <button disabled={!!busy} onClick={guideSkip}>跳过此步</button>
                 <button className="ghost" onClick={guideExit}>退出引导</button>
               </div>
-              <div className="note" style={{ marginTop: 8 }}>演示每步都真实调用服务端接口；生成步走已配置真实供应商，未配置会停下引导配置。</div>
+              <div className="note" style={{ marginTop: 8 }}>生成走已配置的供应商，未配置时会停下引导配置。</div>
             </>
           )}
         </div>
@@ -2551,7 +2549,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
             </div>
           ))}
         </div>
-        {!outline && <p className="warn">本项目没有大纲节点，五件套为空；新建项目会自动生成模板初稿。</p>}
+        {!outline && <p className="warn">本项目没有大纲节点，五件套为空；新建项目会自动生成初稿。</p>}
       </>
       )}
 
@@ -2573,7 +2571,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
               <img src={heroForProject(project.title, project.meta.genre)} alt="主场景空景" draggable={false} loading="lazy" />
             </div>
             <div className="cap"><span className="tag plain">主场景</span> <b>视觉锚点</b>
-              <p>{project.meta.style} · 全剧场景一致性以此空景为准，真实生成时同图作参考。</p></div>
+              <p>{project.meta.style} · 全剧场景一致性以此空景为准，生成时同图作参考。</p></div>
           </div>
           {(d.hook || d.suspense) ? (
             <div className="field-group"><h5>第 1 集钩子与悬念</h5>
@@ -2777,7 +2775,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
             </div>
           )}
           <div className="note" style={{ marginTop: 14 }}>
-            海报视觉：{pal.label} · 资产图为演示视觉资产，真实生成时以锚点图为准；成本占比按角色/场景/道具权重估算。
+            海报视觉：{pal.label} · 生成时以锚点图为准；成本占比按角色/场景/道具权重估算。
           </div>
           {regenBlock(PITCH_SECTIONS[4])}
         </article>
@@ -2839,7 +2837,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
               <span>{gateResults.length ? (gatesPassedCount === gateResults.length ? "✓" : "⚠") : "·"}</span>
               <span>质量门</span>
               <span className="muted">{gateResults.length
-                ? `${gatesPassedCount}/${gateResults.length} 通过（服务端校验结果）`
+                ? `${gatesPassedCount}/${gateResults.length} 通过`
                 : "尚未跑质量门，可在画布页运行"}</span>
             </div>
             <label className="pitch-check">
@@ -2886,7 +2884,7 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
           )}
           <SourceTagList tags={collectSourceTags(withDefaultSourceTags(project as never))} title="全剧来源标注（stated 附原文证据）" />
           <div className="note" style={{ marginTop: 14 }}>
-            五件套为模板初稿；配置文本供应商后可同流程真实拆解。锁定后小改只影响相关集，大改触发重新拍板；已成片集不受影响。
+            五件套为初稿，可编辑或重新生成。锁定后小改只影响相关集，大改触发重新拍板；已成片集不受影响。
           </div>
         </article>
       )}
@@ -3021,14 +3019,14 @@ const TYPE_GUIDE: Record<NodeType, string> = {
   source: "下一步：核对字数与章节数，去企划案确认改编说明与五件套。",
   outline: "下一步：逐件确认五件套后骨架拍板，再定角色/场景/道具锚点。",
   character: "下一步：确认三视图与设定，锚点确认门勾选后下游分镜才引用。",
-  scene: "下一步：生成空景图后去站位节点认图（识图需文本用途配真实多模态模型，未配会明确报错）。",
+  scene: "下一步：生成空景图后去站位节点认图（识图需配置多模态模型）。",
   prop: "下一步：确认白底图与变体，特写集数在分镜里引用对应变体。",
   script: "下一步：定开场站位，再让分镜段逐段认领节拍。",
   staging: "下一步：拖拽标记定版并保存，走位句同步进分镜第一切。",
   segment: "下一步：核对切列表与参考素材，出报价单批准后生成视频。",
   image: "下一步：选定 Take 后连到需要参考它的分镜或锚点。",
-  video: "下一步：出报价批准后走已配置视频供应商生成（适配器已接通、真实调用待实测）；挑 Take 设为当前。",
-  voice: "下一步：核对台词本逐字无误，出报价批准配音生成（适配器已接通、真实调用待实测）。",
+  video: "下一步：出报价批准后走已配置视频供应商生成（真实调用待实测）；挑 Take 设为当前。",
+  voice: "下一步：核对台词本逐字无误，出报价批准配音生成（真实调用待实测）。",
   editor: "下一步：核对时间线排布；合成未接通，成片需在本地按合成计划用 ffmpeg 渲染，SRT 可直接导出。",
   qc: "下一步：跑质量门修掉未过项；成片抽帧 QC 未接通，不要当成片已质检。",
   text: "下一步：需要时拖端口连到下游节点作引用。",
@@ -3480,7 +3478,7 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
             资产图重生成
             <span className="faint">
               {selected.type === "character" ? "三视图+锚点整套" : selected.type === "scene" ? "空景图" : "白底图"}
-              · 先报价确认后真实生成
+              · 先报价确认后生成
             </span>
           </div>
           <div className="insp-regen-row">

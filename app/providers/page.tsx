@@ -234,7 +234,7 @@ export default function ProvidersPage() {
                 onChange={(e) => { setForm({ ...form, baseUrl: e.target.value }); setDraftTest(null); setDraftModels([]); setDraftDefaults({}); }} />
             </label>
             <label className="prov-field">
-              <span>API Key · 服务端保存不回显</span>
+              <span>API Key · 安全保存，不回显</span>
               <input placeholder="粘贴 Key（一个 Key 供全部用途）" type="password" value={form.apiKey}
                 onChange={(e) => { setForm({ ...form, apiKey: e.target.value }); setDraftTest(null); setDraftModels([]); setDraftDefaults({}); }} />
             </label>
@@ -306,7 +306,7 @@ export default function ProvidersPage() {
                   {PURPOSES.filter((p) => inst.defaultModels[p]).map((p) => (
                     <div key={p}><dt>{PURPOSE_SHORT[p]}默认</dt><dd>{inst.defaultModels[p]}</dd></div>
                   ))}
-                  <div><dt>Key</dt><dd className={inst.hasKey ? "ok" : "warn"}>{inst.hasKey ? "已配置（服务端）" : "未配置"}</dd></div>
+                  <div><dt>Key</dt><dd className={inst.hasKey ? "ok" : "warn"}>{inst.hasKey ? "已配置" : "未配置"}</dd></div>
                   {inst.lastModelsSyncAt && (
                     <div><dt>模型同步</dt><dd>{new Date(inst.lastModelsSyncAt).toLocaleString()}</dd></div>
                   )}
@@ -330,7 +330,7 @@ export default function ProvidersPage() {
                   <button disabled={!!busy || !keyDrafts[inst.id]} onClick={() => void run("保存 Key", async () => {
                     await api.updateProviderInstance(inst.id, { templateId: inst.templateId, apiKey: keyDrafts[inst.id] });
                     setKeyDrafts({ ...keyDrafts, [inst.id]: "" });
-                    return `${inst.name} Key 已更新到服务端`;
+                    return `${inst.name} Key 已更新`;
                   })}>保存</button>
                   <button className="ghost" disabled={!!busy} onClick={() => void run("清除 Key", async () => {
                     await api.updateProviderInstance(inst.id, { templateId: inst.templateId, clearKey: true });
@@ -353,7 +353,7 @@ export default function ProvidersPage() {
                   })}>{inst.enabled ? "禁用" : "启用"}</button>
                   <button className="danger ghost" disabled={!!busy} onClick={() => void run("删除供应商", async () => {
                     await api.deleteProviderInstance(inst.id);
-                    return `供应商 ${inst.name} 已删除（含服务端 Key，路由引用已清理）`;
+                    return `供应商 ${inst.name} 已删除（含已保存的 Key）`;
                   })}>删除</button>
                 </div>
               </article>
@@ -519,7 +519,7 @@ export default function ProvidersPage() {
         </section>
 
         <p className="prov-foot">
-          接入步骤与首跑核对清单见仓库 docs/接入真实模型.md。真实供应商未经 Key 实测前，模型名与单价以各家控制台为准。
+          模型名与单价以各家控制台为准。
         </p>
       </div>
     </div>
