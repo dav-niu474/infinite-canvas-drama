@@ -1310,3 +1310,140 @@ pre.prompt {
 @media (max-width: 860px) {
   .view-canvas .notice-bar { bottom: 76px; max-width: calc(100vw - 24px); }
 }
+
+/* ---------- 检查器（Muse 版骨架） ---------- */
+.inspector .insp-art { min-height: 230px; }
+.insp-hero-top {
+  position: absolute; z-index: 2; top: 12px; left: 12px; right: 12px;
+  display: flex; align-items: center; gap: 8px;
+}
+.insp-badge {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+  border-radius: 20px; border: 1px solid var(--line); font-size: 11.5px; letter-spacing: 1px;
+  background: rgba(8,9,13,.55); backdrop-filter: blur(6px); color: var(--text);
+}
+.insp-badge.plain { color: rgba(243,234,216,.9); }
+.insp-focus {
+  padding: 4px 12px; border-radius: 20px; font-size: 12px; letter-spacing: 1px;
+  background: rgba(8,9,13,.55); border: 1px solid rgba(240,234,217,.3);
+  color: rgba(243,234,216,.95); backdrop-filter: blur(6px);
+}
+.insp-focus:hover { border-color: var(--gold); color: var(--gold-bright); }
+.insp-copy { width: 100%; }
+.insp-en { font-size: 10.5px; letter-spacing: 3px; color: var(--gold-bright); }
+.insp-title-row { margin-top: 4px; }
+.insp-title {
+  width: 100%; background: transparent; border: none; outline: none; padding: 2px 0;
+  font-family: var(--serif); font-size: 22px; letter-spacing: 2px; color: #f6efdd;
+  text-shadow: 0 3px 16px rgba(0,0,0,.85); border-bottom: 1px dashed transparent;
+}
+.insp-title:hover, .insp-title:focus { border-bottom-color: rgba(216,178,94,.6); }
+.insp-caption {
+  font-size: 12px; line-height: 1.7; color: rgba(243,234,216,.85);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.insp-status-line {
+  display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 7px;
+  font-size: 11.5px; color: rgba(243,234,216,.78);
+}
+.metric-row.three { grid-template-columns: repeat(3, 1fr); }
+.insp-views4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+.insp-view-cell {
+  margin: 0; position: relative; overflow: hidden; border-radius: 10px;
+  border: 1px solid var(--line-soft); background: #26282e; aspect-ratio: 3 / 4.4;
+}
+.insp-view-cell img {
+  position: absolute; inset: 0; width: 300%; max-width: none; height: 100%;
+  object-fit: cover; object-position: center 18%;
+}
+.insp-view-cell.anchor-cell img { width: 100%; object-fit: contain; transform: none !important; }
+.insp-view-cell figcaption {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 0; text-align: center;
+  font-size: 11px; letter-spacing: 2px; color: rgba(243,234,216,.92);
+  background: linear-gradient(0deg, rgba(5,6,9,.82), transparent);
+}
+.insp-desc { margin: 14px 0 0; font-size: 13px; line-height: 1.85; color: var(--text); }
+.insp-stale {
+  margin-top: 10px; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.7;
+  border: 1px solid rgba(224,164,88,.5); background: rgba(224,164,88,.08); color: var(--warn);
+}
+.insp-guide {
+  margin-top: 10px; padding: 9px 12px; border-left: 2px solid var(--gold-dim);
+  background: rgba(216,178,94,.06); font-size: 12.5px; line-height: 1.7; color: var(--muted);
+}
+.insp-regen-card, .insp-candidate {
+  margin-top: 16px; padding: 14px; border-radius: 12px;
+  border: 1px solid rgba(216,178,94,.35); background: var(--panel);
+}
+.insp-card-h {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  font-size: 13px; letter-spacing: 2px; color: var(--gold-bright); margin-bottom: 10px;
+}
+.insp-card-h .faint { font-size: 11.5px; letter-spacing: 0; }
+.insp-regen-row { display: flex; gap: 8px; }
+.insp-regen-row input { flex: 1; min-width: 0; }
+.insp-quote {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px;
+  font-size: 12.5px; color: var(--warn);
+}
+.insp-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.insp-compare pre.prompt { margin: 0; max-height: 180px; overflow: auto; }
+.insp-compare-k { font-size: 11px; letter-spacing: 2px; color: var(--faint); margin-bottom: 5px; }
+.insp-excerpt {
+  padding: 12px 14px; border-radius: 11px; border: 1px solid var(--line-soft);
+  background: var(--panel); font-size: 13px; line-height: 1.9; white-space: pre-wrap;
+  max-height: 260px; overflow: auto;
+}
+.insp-hook-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.insp-hook {
+  padding: 11px 12px; border-radius: 11px; border: 1px solid var(--line-soft); background: var(--panel);
+  display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.7;
+}
+.insp-hook span { font-size: 11px; letter-spacing: 2px; color: var(--gold-dim); }
+.insp-piece { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.insp-piece-h { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; letter-spacing: 2px; color: var(--muted); }
+.insp-piece-body { margin-top: 6px; font-size: 13px; line-height: 1.8; white-space: pre-wrap; }
+.insp-mini { padding: 2px 9px; font-size: 11.5px; flex: none; }
+.insp-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
+.insp-beat, .insp-shot {
+  display: flex; align-items: flex-start; gap: 9px; padding: 8px 0;
+  border-bottom: 1px solid var(--line-soft); font-size: 13px; line-height: 1.75;
+}
+.insp-beat-no {
+  flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  border: 1px solid var(--gold-dim); color: var(--gold-bright); font-size: 11px; margin-top: 1px;
+}
+.insp-beat-text { flex: 1; min-width: 0; }
+.insp-mark { margin-left: 8px; }
+.insp-sub-h { margin: 14px 0 8px; font-size: 12px; letter-spacing: 3px; color: var(--muted); }
+.insp-track { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.insp-track-name { width: 52px; flex: none; font-size: 12px; color: var(--muted); letter-spacing: 1px; }
+.insp-track-lane {
+  flex: 1; display: flex; gap: 4px; min-height: 30px; padding: 3px;
+  border-radius: 8px; background: rgba(18,20,26,.8); border: 1px solid var(--line-soft);
+}
+.insp-clip {
+  border: 1px solid rgba(216,178,94,.4); background: rgba(216,178,94,.14); color: var(--text);
+  border-radius: 6px; font-size: 11px; padding: 4px 6px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; text-align: left;
+}
+.insp-clip.flat { flex: 1; border-style: dashed; background: transparent; color: var(--muted); }
+.insp-edit { margin-top: 12px; }
+.insp-edit summary {
+  cursor: pointer; list-style: none; font-size: 12.5px; letter-spacing: 3px; color: var(--muted); padding: 4px 0;
+}
+.insp-edit summary::-webkit-details-marker { display: none; }
+.insp-edit summary::after { content: "＋"; float: right; color: var(--gold-dim); }
+.insp-edit[open] summary::after { content: "－"; }
+.insp-edit-row { display: block; margin-top: 10px; }
+.insp-edit-row span { display: block; font-size: 11.5px; letter-spacing: 2px; color: var(--faint); margin-bottom: 5px; }
+.insp-edit-row textarea { width: 100%; line-height: 1.7; }
+.insp-take {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 0; border-bottom: 1px solid var(--line-soft); font-size: 13px;
+}
+.insp-take-out { flex-basis: 100%; font-size: 12px; line-height: 1.7; word-break: break-all; }
+.insp-keys {
+  margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line-soft);
+  font-size: 11.5px; line-height: 1.9; color: var(--faint); letter-spacing: .5px;
+}

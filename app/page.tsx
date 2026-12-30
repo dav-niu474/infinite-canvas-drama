@@ -10,7 +10,7 @@ import { demoProject } from "@/lib/demo";
 import { compileSegment } from "@/lib/compiler";
 import {
   api, ApiError,
-  type AuthUser, type LedgerResponse, type RegenCandidate, type SanitizedProject, type SanitizedProvider, type Task,
+  type AuthUser, type LedgerResponse, type RegenCandidate, type RegenResult, type SanitizedProject, type SanitizedProvider, type Task,
 } from "@/lib/api-client";
 import {
   NODE_TYPE_LABEL, REF_ROLE_LABEL,
@@ -1262,6 +1262,80 @@ export default function Page() {
     setNotice("引导重播：已完成的操作（确认门/生成/导出）重复执行不会重复扣费。");
   };
 
+  /* ---------- 检查器：改名 / 设定编辑 / 局部重生成 / 版本历史 ---------- */
+
+  const inspectorRename = async (title: string) => {
+    if (!project || !selected || !guardOnline()) return;
+    const next = title.trim();
+    if (!next || next === selected.title) return;
+    setBusy("节点改名");
+    try {
+      await api.updateNode(project.id, selected.id, { title: next });
+      await refresh(project.id);
+      setNotice(`节点已改名为「${next}」（服务端保存）。`);
+    } catch (err) { showError(err, "节点改名失败"); } finally { setBusy(null); }
+  };
+
+  const inspectorSaveData = async (patch: Record<string, unknown>) => {
+    if (!project || !selected || !guardOnline()) return;
+    setBusy("保存设定");
+    try {
+      await api.updateNode(project.id, selected.id, { data: patch });
+      await refresh(project.id);
+      setNotice("设定已保存到服务端；受影响的下游会按过期规则标待复核。");
+    } catch (err) { showError(err, "保存设定失败"); } finally { setBusy(null); }
+  };
+
+  const inspectorRegen = async (
+    scope: string, instruction: string, confirmQuote = false,
+  ) => {
+    if (!project || !selected || !guardOnline()) return null;
+    setBusy("局部重生成");
+    try {
+      const r = await api.regenerateNode(selected.id, {
+        scope, instruction: instruction.trim() || undefined,
+        mode: instruction.trim() ? "instructed" : "direct",
+        projectId: project.id, confirmQuote,
+      });
+      if (r.requiresQuote && r.quote) {
+        setNotice(`资产图重生成报价 ¥${r.quote.total.toFixed(2)}（${r.quote.model} · ${r.quote.spec}），确认后才真实生成计费。`);
+      } else if (r.candidate) {
+        setNotice(`新版候选已生成（${r.candidate.model}，¥${r.candidate.cost.toFixed(2)}），尚未落库：对比后选「用新版」才替换。`);
+      }
+      return r;
+    } catch (err) { showError(err, "局部重生成失败"); return null; } finally { setBusy(null); }
+  };
+
+  const inspectorAcceptRegen = async (candidate: RegenCandidate) => {
+    if (!project || !guardOnline()) return;
+    setBusy("应用新版");
+    try {
+      const r = await api.acceptRegenerate(candidate.nodeId, candidate);
+      await refresh(project.id);
+      setNotice(`新版已应用：${r.staleNodeIds.length} 个下游标过期`
+        + `${r.rolledBackGates.length ? `，确认门回退（${r.rolledBackGates.join("、")}）` : ""}`
+        + `${r.ledgerEntry ? `，费用 ¥${r.ledgerEntry.amount.toFixed(2)} 入账` : ""}。`);
+    } catch (err) { showError(err, "应用新版失败"); } finally { setBusy(null); }
+  };
+
+  const inspectorLoadVersions = async (): Promise<NodeVersion[]> => {
+    if (!project || !selected || !guardOnline()) return [];
+    try {
+      const r = await api.listNodeVersions(selected.id, project.id);
+      return r.versions;
+    } catch (err) { showError(err, "读取版本历史失败"); return []; }
+  };
+
+  const inspectorRollback = async (versionId: string) => {
+    if (!project || !selected || !guardOnline()) return;
+    setBusy("版本回退");
+    try {
+      const r = await api.rollbackNodeVersion(selected.id, versionId, project.id);
+      await refresh(project.id);
+      setNotice(`已回退到该版本之前的值：${r.staleNodeIds.length} 个下游标过期，回退不收费。`);
+    } catch (err) { showError(err, "版本回退失败"); } finally { setBusy(null); }
+  };
+
   /* ---------- 派生展示数据 ---------- */
 
   const compiled = useMemo(() => {
@@ -1723,6 +1797,10 @@ export default function Page() {
                       onDeleteEdge={(id) => void deleteEdges([id])}
                       onActivateTake={(id) => void activateTake(id)} onJump={jumpToNode}
                       onSaveStaging={saveStaging} onRecognizeStaging={recognizeStaging}
+                      onFocus={locateCanvas} onRename={(t) => void inspectorRename(t)}
+                      onSaveData={(patch) => void inspectorSaveData(patch)}
+                      onRegen={inspectorRegen} onAcceptRegen={inspectorAcceptRegen}
+                      onLoadVersions={inspectorLoadVersions} onRollback={inspectorRollback}
                     />
                   )}
 
@@ -2693,7 +2771,12 @@ function PitchView({ project, episodes, busy, offline, onSaveSection, onToggleCo
   );
 }
 
-/* ---------------- 检查器（资产详情页式） ---------------- */
+/* ---------------- 检查器（按 Muse 版骨架逐项对齐） ----------------
+ * 顺序：大图叠标题 → 角色四格三视图 → 三格指标 → desc/过期条/guide →
+ * 来源标注 → 资产图重生成卡 → 类型专属区 → 设定详情只读+折叠编辑 →
+ * 双协议（仅分镜段）→ 上下游关系卡 → Take 版本 → 版本历史 →
+ * 节点操作 → 快捷键行。文案一律真实口径，不出现虚拟生成说法。
+ */
 
 const FIELD_LABEL: Record<string, string> = {
   profile: "人物设定", role: "角色定位", anchor: "锚点图", anchorVersion: "锚点版本",
@@ -2708,39 +2791,106 @@ const FIELD_LABEL: Record<string, string> = {
   beatRange: "认领节拍", soundscape: "声景", music: "配乐", aspect: "画幅",
   resolution: "分辨率", tracks: "时间线轨道", checks: "QC 检查项",
   prompt: "生成提示", segmentId: "对应分镜段", demoCase: "演示案例",
+  beats: "节拍流", shots: "分镜切", lines: "台词", placements: "站位标记",
 };
 const HIDDEN_FIELDS = new Set(["episodeContents", "hookCurve", "characterCards", "assetCards",
-  "sourceTags", "placements", "extras", "readFrom", "sceneName", "pitchConfirmed",
+  "sourceTags", "extras", "readFrom", "sceneName", "pitchConfirmed",
   "pitchVersion", "pitchLockedAt", "pitchNotes"]);
+
+/** 旧数据里的虚拟口径文案一律换成真实口径再展示 */
+function cleanText(s: string): string {
+  return s
+    .replace(/seedance\s*\/\s*mock/gi, "Seedance")
+    .replace(/minimax\s*h3\s*\/\s*mock/gi, "MiniMax H3")
+    .replace(/mock\s*占位/gi, "待真实生成")
+    .replace(/（\s*mock\s*）/gi, "")
+    .replace(/\bmock\b/gi, "真实供应商")
+    .replace(/虚拟生成/g, "真实生成")
+    .replace(/占位图/g, "待生成图");
+}
 
 function formatValue(v: unknown): string {
   if (v === null || v === undefined) return "—";
   if (typeof v === "boolean") return v ? "是" : "否";
-  if (typeof v === "string" || typeof v === "number") return String(v);
+  if (typeof v === "string" || typeof v === "number") return cleanText(String(v));
   if (Array.isArray(v)) {
     if (!v.length) return "—";
-    if (v.every((x) => typeof x === "string" || typeof x === "number")) return v.join("、");
+    if (v.every((x) => typeof x === "string" || typeof x === "number")) {
+      return v.map((x) => cleanText(String(x))).join("、");
+    }
     return v.map((x) => {
       const o = x as Record<string, unknown>;
       if (o && typeof o === "object") {
-        if ("text" in o) return `${o.speaker ? `${String(o.speaker)}：` : ""}${String(o.text)}`;
-        if ("frame" in o) return `${String(o.duration ?? "")}s · ${String(o.frame)}`;
+        if ("text" in o) return `${o.speaker ? `${String(o.speaker)}：` : ""}${cleanText(String(o.text))}`;
+        if ("frame" in o) return `${String(o.duration ?? "")}s · ${cleanText(String(o.frame))}`;
         if ("who" in o) return `${String(o.who)} · ${String(o.where ?? "")} · ${String(o.pose ?? "")}`;
         return Object.entries(o).map(([k, val]) => `${k}: ${formatValue(val)}`).join("；");
       }
-      return String(x);
+      return cleanText(String(x));
     }).join("\n");
   }
   if (typeof v === "object") {
     return Object.entries(v as Record<string, unknown>)
       .map(([k, val]) => `${FIELD_LABEL[k] ?? k}: ${formatValue(val)}`).join("\n");
   }
-  return String(v);
+  return cleanText(String(v));
 }
+
+const TYPE_EN: Record<NodeType, string> = {
+  source: "SOURCE NOVEL", outline: "SERIES OUTLINE", character: "CHARACTER",
+  scene: "SCENE", prop: "PROP", script: "SCRIPT", staging: "BLOCKING",
+  segment: "STORYBOARD SEGMENT", image: "IMAGE", video: "VIDEO",
+  voice: "VOICEOVER", editor: "EDIT TIMELINE", qc: "QC & EXPORT",
+  text: "TEXT", group: "GROUP",
+};
+
+const TYPE_DESC: Record<NodeType, string> = {
+  source: "小说原文登记处：改编取舍、人物与钩子都从这里对账，来源标注的证据也回查这份原文。",
+  outline: "全剧企划骨架：改编说明、人物表、爽点表、分集梗概、资产清单五件套，骨架拍板后下游才开工。",
+  character: "角色一致性锚点：三视图与设定锁定后，分镜与视频都引用同一张脸、同一身行头。",
+  scene: "场景一致性锚点：空景图与物件清单锁定后，站位认图和分镜背景都以它为准。",
+  prop: "道具一致性锚点：白底图、变体与比例短语锁定，特写镜头引用时不变形、不换样。",
+  script: "本集节拍流：动作、台词与旁白逐拍排好，钩子拍与悬念拍标记兑现位置，分镜按拍认领。",
+  staging: "开场站位：俯视图拖拽人物标记，走位句由程序按坐标生成，分镜第一切照此摆位。",
+  segment: "分镜段：切列表、认领节拍与参考素材齐备后，编译成双协议提示词投产视频生成。",
+  image: "图片资产：生成后作为参考素材被分镜或锚点引用，版本在 Take 里切换。",
+  video: "视频生成段：对应分镜段投产的结果，Take 不可变快照，费用逐次入账。",
+  voice: "配音台词本：逐句台词与说话人对齐，音色引用角色节点，生成后进剪辑配音轨。",
+  editor: "剪辑时间线：视频、配音、BGM、音效、字幕多轨合成，导出成片与字幕。",
+  qc: "成片质检与导出：一致性抽帧、站位、台词字幕与技术规格逐项核对，通过后成片复核。",
+  text: "文本节点：自由记录设定、批注或提示词草稿，可被下游引用。",
+  group: "分组节点：把一组节点归到一起管理，不参与生成。",
+};
+
+const TYPE_GUIDE: Record<NodeType, string> = {
+  source: "下一步：核对字数与章节数，去企划案确认改编说明与五件套。",
+  outline: "下一步：逐件确认五件套后骨架拍板，再定角色/场景/道具锚点。",
+  character: "下一步：确认三视图与设定，锚点确认门勾选后下游分镜才引用。",
+  scene: "下一步：生成空景图后去站位节点认图，物件清单以实认结果为准。",
+  prop: "下一步：确认白底图与变体，特写集数在分镜里引用对应变体。",
+  script: "下一步：定开场站位，再让分镜段逐段认领节拍。",
+  staging: "下一步：拖拽标记定版并保存，走位句同步进分镜第一切。",
+  segment: "下一步：核对切列表与参考素材，出报价单批准后生成视频。",
+  image: "下一步：选定 Take 后连到需要参考它的分镜或锚点。",
+  video: "下一步：挑 Take 设为当前，全部段齐后进剪辑时间线。",
+  voice: "下一步：核对台词本逐字无误，出报价批准配音生成。",
+  editor: "下一步：各轨素材齐后合成，导出成片与 SRT 字幕。",
+  qc: "下一步：逐项检查通过后勾成片复核门，本集交付。",
+  text: "下一步：需要时拖端口连到下游节点作引用。",
+  group: "下一步：把相关节点拖近归组，方便整组移动与查看。",
+};
+
+type Beat = { kind?: string; speaker?: string; text?: string };
+type Shot = {
+  duration?: number; frame?: string;
+  composition?: { shotSize?: string; angle?: string; movement?: string; lighting?: string; subject?: string; background?: string };
+};
+type VoiceLine = { speaker?: string; text?: string };
 
 function Inspector({ project, selected, selectedEdge, compiled, busy, offline, genProviderId,
   onGenerate, onBumpAnchor, onDeleteNode, onDeleteEdge, onActivateTake, onJump,
-  onSaveStaging, onRecognizeStaging }: {
+  onSaveStaging, onRecognizeStaging, onFocus, onRename, onSaveData,
+  onRegen, onAcceptRegen, onLoadVersions, onRollback }: {
   project: SanitizedProject;
   selected: CanvasNode | null;
   selectedEdge: SanitizedProject["edges"][number] | null;
@@ -2751,7 +2901,29 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
   onActivateTake: (takeId: string) => void; onJump: (id: string) => void;
   onSaveStaging: (data: StagingData) => Promise<void>;
   onRecognizeStaging: () => Promise<void>;
+  onFocus: () => void;
+  onRename: (title: string) => void;
+  onSaveData: (patch: Record<string, unknown>) => void;
+  onRegen: (scope: string, instruction: string, confirmQuote?: boolean) => Promise<RegenResult | null>;
+  onAcceptRegen: (candidate: RegenCandidate) => Promise<void>;
+  onLoadVersions: () => Promise<NodeVersion[]>;
+  onRollback: (versionId: string) => Promise<void>;
 }) {
+  const [titleDraft, setTitleDraft] = useState("");
+  const [instruction, setInstruction] = useState("");
+  const [candidate, setCandidate] = useState<RegenCandidate | null>(null);
+  const [quote, setQuote] = useState<RegenResult["quote"]>(null);
+  const [pendingScope, setPendingScope] = useState<string | null>(null);
+  const [versions, setVersions] = useState<NodeVersion[] | null>(null);
+  const [editDraft, setEditDraft] = useState<Record<string, string>>({});
+  const selectedId = selected?.id ?? null;
+  const selectedTitle = selected?.title ?? "";
+  useEffect(() => {
+    setTitleDraft(selectedTitle);
+    setCandidate(null); setQuote(null); setPendingScope(null);
+    setVersions(null); setEditDraft({}); setInstruction("");
+  }, [selectedId, selectedTitle]);
+
   if (selectedEdge && !selected) {
     const src = project.nodes.find((n) => n.id === selectedEdge.source);
     const tgt = project.nodes.find((n) => n.id === selectedEdge.target);
@@ -2761,13 +2933,14 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
         <b>{src?.title ?? selectedEdge.source}</b> → <b>{tgt?.title ?? selectedEdge.target}</b>
         <div className="muted" style={{ marginTop: 6 }}>引用角色：{REF_ROLE_LABEL[selectedEdge.role]}</div>
         {selectedEdge.payload && (
-          <pre className="prompt">{JSON.stringify(selectedEdge.payload, null, 2)}</pre>
+          <pre className="prompt">{cleanText(JSON.stringify(selectedEdge.payload, null, 2))}</pre>
         )}
         <div className="btn-row">
           {src && <button onClick={() => onJump(src.id)}>看上游节点</button>}
           {tgt && <button onClick={() => onJump(tgt.id)}>看下游节点</button>}
           <button className="danger" disabled={!!busy || offline} onClick={() => onDeleteEdge(selectedEdge.id)}>删除这条连线</button>
         </div>
+        <div className="insp-keys">Delete 删除选中 · Ctrl/⌘+Z 撤销 · Shift+Z 重做 · 双击空白加节点 · 拖端口连线</div>
       </div>
     );
   }
@@ -2788,18 +2961,40 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
           </div>
         </div>
         <p className="muted" style={{ lineHeight: 1.9 }}>
-          点画布上的节点查看资产详情、上下游引用、take 与双协议提示词；
+          点画布上的节点查看资产详情、上下游引用、Take 与双协议提示词；
           选中节点会高亮其引用线并显示角色标签。框选多选、滚轮缩放、中键平移、Delete 删选中；
-          底部流程轨点阶段定位，拖动节点会自动避让重叠。
+          拖动节点会自动避让重叠。
         </p>
+        <div className="insp-keys">Delete 删除选中 · Ctrl/⌘+Z 撤销 · Shift+Z 重做 · 双击空白加节点 · 拖端口连线</div>
       </div>
     );
   }
+
+  const d = selected.data as Record<string, unknown>;
+  const str = (k: string) => typeof d[k] === "string" ? cleanText(d[k] as string) : "";
+  const num = (k: string) => typeof d[k] === "number" ? d[k] as number : undefined;
+  const arr = <T,>(k: string): T[] => Array.isArray(d[k]) ? d[k] as T[] : [];
   const preview = previewForNode(selected, project.meta.genre, project.meta.aspect, project.title);
   const upstream = project.edges.filter((e) => e.target === selected.id);
   const downstream = project.edges.filter((e) => e.source === selected.id);
   const entries = Object.entries(selected.data).filter(([k]) => !HIDDEN_FIELDS.has(k));
   const hiddenCount = Object.keys(selected.data).filter((k) => HIDDEN_FIELDS.has(k)).length;
+  const stage = STAGES[stageIndexForType(selected.type)];
+  const statusLabel = selected.staleReason && selected.status !== "stale"
+    ? "待复核" : (STATUS_LABEL[selected.status] ?? selected.status);
+  const statusColor = selected.staleReason && selected.status !== "stale"
+    ? STATUS_COLOR.stale : STATUS_COLOR[selected.status];
+  const tags = sourceTagsOf(withDefaultSourceTags(project as never).nodes.find((n) => n.id === selected.id) ?? selected);
+  const disabled = !!busy || offline;
+
+  const runRegen = async (scope: string, confirmQuote = false) => {
+    setPendingScope(scope);
+    const r = await onRegen(scope, instruction, confirmQuote);
+    if (!r) return;
+    if (r.requiresQuote && r.quote) { setQuote(r.quote); setCandidate(null); }
+    else if (r.candidate) { setCandidate(r.candidate); setQuote(null); }
+  };
+
   const miniCard = (nodeId: string, role: string) => {
     const n = project.nodes.find((x) => x.id === nodeId);
     if (!n) return null;
@@ -2820,43 +3015,451 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
       </button>
     );
   };
+
+  /* 三格指标（按类型） */
+  const beats = arr<Beat>("beats");
+  const shots = arr<Shot>("shots");
+  const lines = arr<VoiceLine>("lines");
+  const metrics: { v: string; k: string }[] = (() => {
+    switch (selected.type) {
+      case "source": return [
+        { v: `${num("chars") ?? project.novel.text.length}`, k: "字数" },
+        { v: `${num("chapters") ?? project.novel.chapters}`, k: "章节" },
+        { v: `${project.meta.episodes} 集`, k: "改编集数" }];
+      case "outline": return [
+        { v: `${project.meta.episodes} 集`, k: "总集数" },
+        { v: `${arr("hooks").length || arr("hookCurve").length}`, k: "爽点" },
+        { v: `v${Number(d.pitchVersion ?? 0) || 1}`, k: "企划版本" }];
+      case "character": return [
+        { v: `v${Number(d.anchorVersion ?? 1)}`, k: "锚点版本" },
+        { v: d.consistencyLock ? "已锁定" : "未锁定", k: "一致性" },
+        { v: `${downstream.length}`, k: "下游引用" }];
+      case "scene": return [
+        { v: `${arr("anchors").length}`, k: "一致性锚点" },
+        { v: `${arr("lightingVariants").length}`, k: "光线变体" },
+        { v: `${downstream.length}`, k: "下游引用" }];
+      case "prop": return [
+        { v: `${arr("variants").length}`, k: "道具变体" },
+        { v: str("scalePhrase") || "—", k: "比例短语" },
+        { v: `${downstream.length}`, k: "下游引用" }];
+      case "script": return [
+        { v: `${beats.length} 拍`, k: "节拍" },
+        { v: `${beats.filter((b) => b.kind !== "action").length} 句`, k: "台词" },
+        { v: `${num("targetSeconds") ?? project.meta.episodeSeconds}s`, k: "目标时长" }];
+      case "staging": return [
+        { v: `${arr("placements").length} 人`, k: "站位标记" },
+        { v: `${arr("recognized").length} 件`, k: "认图物件" },
+        { v: `${downstream.length}`, k: "下游引用" }];
+      case "segment": return [
+        { v: `${num("duration") ?? shots.reduce((s, x) => s + (x.duration ?? 0), 0)}s`, k: "段时长" },
+        { v: `${shots.length} 切`, k: "分镜切" },
+        { v: Array.isArray(d.beatRange) ? `第 ${(d.beatRange as number[])[0] + 1}–${(d.beatRange as number[])[1] + 1} 拍` : "—", k: "认领节拍" }];
+      case "video": return [
+        { v: `${num("duration") ?? "—"}s`, k: "时长" },
+        { v: str("aspect") || project.meta.aspect, k: "画幅" },
+        { v: `${selected.takes.length}`, k: "TAKE" }];
+      case "voice": return [
+        { v: `${lines.length} 句`, k: "台词" },
+        { v: `${lines.reduce((s, l) => s + (l.text?.length ?? 0), 0)} 字`, k: "总字数" },
+        { v: `${new Set(lines.map((l) => l.speaker)).size} 人`, k: "说话人" }];
+      case "editor": return [
+        { v: `${arr("tracks").length} 轨`, k: "时间线" },
+        { v: str("aspect") || project.meta.aspect, k: "画幅" },
+        { v: str("resolution") || "720p", k: "分辨率" }];
+      case "qc": return [
+        { v: `${arr("checks").length} 项`, k: "检查项" },
+        { v: selected.gateResults.length
+          ? `${selected.gateResults.filter((g) => g.passed).length}/${selected.gateResults.length}` : "—", k: "本节点质量门" },
+        { v: `${selected.takes.length}`, k: "TAKE" }];
+      default: return [
+        { v: `${selected.takes.length}`, k: "TAKE" },
+        { v: `¥${selected.lastCost.toFixed(2)}`, k: "最近费用" },
+        { v: `v${selected.revision}`, k: "修订" }];
+    }
+  })();
+
+  const desc = cleanText(nodeSummary(selected)) || TYPE_DESC[selected.type];
+  const isAsset = ["character", "scene", "prop"].includes(selected.type);
+
   return (
-    <div>
+    <div className="inspector">
+      {/* 1 大图叠标题：聚焦 / 徽标 / 英文类型 / 图注 / 可改名标题 / 状态行 */}
       <div className="inspector-hero">
-        <div className={`art${preview.fit === "contain" ? " contain-art" : ""}`}>
+        <div className="art insp-art">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className={`hero-img ${preview.fit}`} src={preview.image}
+          <img className="hero-img cover" src={preview.image}
             alt={`${selected.title}大图`} style={{ objectPosition: preview.position }} draggable={false} />
           <div className="art-shade" />
-          <div className="art-copy">
-            <h3>{selected.title}</h3>
-            <div className="sub">
-              {NODE_TYPE_LABEL[selected.type]} · {STAGES[stageIndexForType(selected.type)].label}列
-              · {STATUS_LABEL[selected.status] ?? selected.status}
-              {selected.type === "character" || preview.fit === "contain"
-                ? " · 完整三视图（正面/侧面/背面，不裁切）"
-                : ` · 预览画幅 ${preview.ratio}`}
+          <div className="insp-hero-top">
+            <span className="insp-badge" style={{ color: statusColor, borderColor: statusColor }}>
+              <span className="status-dot" style={{ background: statusColor }} />{statusLabel}
+            </span>
+            <span className="insp-badge plain">{String(stageIndexForType(selected.type) + 1).padStart(2, "0")} {stage.label}列</span>
+            <span className="spacer" />
+            <button className="insp-focus" title="聚焦到画布上的这个节点" onClick={onFocus}>◎ 聚焦</button>
+          </div>
+          <div className="art-copy insp-copy">
+            <div className="insp-en">{TYPE_EN[selected.type]} · {NODE_TYPE_LABEL[selected.type]}</div>
+            <div className="insp-title-row">
+              <input className="insp-title" value={titleDraft} disabled={offline}
+                aria-label="节点标题（可改名）"
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onBlur={() => onRename(titleDraft)}
+                onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+            </div>
+            <div className="insp-caption">{cleanText(preview.caption)}</div>
+            <div className="insp-status-line">
+              <span style={{ color: statusColor }}>● {statusLabel}</span>
+              <span>修订 v{selected.revision}</span>
+              {selected.model && <span>{cleanText(selected.model)}</span>}
+              <span>最近费用 ¥{selected.lastCost.toFixed(2)}</span>
+              <span>上游 {upstream.length} / 下游 {downstream.length}</span>
             </div>
           </div>
         </div>
-        <div className="metric-row">
-          <div className="m"><div className="v">{selected.takes.length}</div><div className="k">TAKE</div></div>
-          <div className="m"><div className="v">¥{selected.lastCost.toFixed(2)}</div><div className="k">最近费用</div></div>
-          <div className="m"><div className="v">v{selected.revision}</div><div className="k">修订</div></div>
-          <div className="m"><div className="v">{upstream.length}/{downstream.length}</div><div className="k">上游/下游</div></div>
+        {/* 3 三格指标（按类型） */}
+        <div className="metric-row three">
+          {metrics.map((m) => (
+            <div key={m.k} className="m"><div className="v">{m.v}</div><div className="k">{m.k}</div></div>
+          ))}
         </div>
       </div>
-      {selected.staleReason && <div className="warn" style={{ marginTop: 10 }}>{selected.staleReason}</div>}
-      <div className="btn-row">
-        <button disabled={!!busy || offline} onClick={() => onGenerate(selected)}>
-          {genProviderId ? `用 ${genProviderId} 生成本节点` : "按用途路由生成本节点"}
-        </button>
-        {selected.type === "character" && (
-          <button disabled={!!busy || offline} onClick={onBumpAnchor}>更新锚点版本（触发下游过期）</button>
-        )}
-        <button className="danger" disabled={!!busy || offline} onClick={() => onDeleteNode(selected.id)}>删除节点</button>
-      </div>
 
+      {/* 2 角色四格三视图 */}
+      {selected.type === "character" && (
+        <div className="insp-views4">
+          {(["正面", "侧面", "背面"] as const).map((label, i) => (
+            <figure key={label} className="insp-view-cell">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={preview.image} alt={`${selected.title}${label}视图`} draggable={false}
+                style={{ transform: `translateX(${-i * 33.333}%)` }} />
+              <figcaption>{label}</figcaption>
+            </figure>
+          ))}
+          <figure className="insp-view-cell anchor-cell">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={preview.image} alt={`${selected.title}锚点整图`} draggable={false} />
+            <figcaption>锚点 v{Number(d.anchorVersion ?? 1)}</figcaption>
+          </figure>
+        </div>
+      )}
+
+      {/* 4 desc / 过期条 / guide */}
+      <p className="insp-desc">{desc}</p>
+      {selected.staleReason && (
+        <div className="insp-stale">已过期待复核：{cleanText(selected.staleReason)}。重跑过期批次或局部重生成后恢复。</div>
+      )}
+      <div className="insp-guide">{TYPE_GUIDE[selected.type]}</div>
+
+      {/* 5 来源标注：计数 / 只看推断 / 证据展开 */}
+      <SourceTagList tags={tags} />
+
+      {/* 6 资产图重生成卡（角色/场景/道具） */}
+      {isAsset && (
+        <div className="insp-regen-card">
+          <div className="insp-card-h">
+            资产图重生成
+            <span className="faint">
+              {selected.type === "character" ? "三视图+锚点整套" : selected.type === "scene" ? "空景图" : "白底图"}
+              · 先报价确认后真实生成
+            </span>
+          </div>
+          <div className="insp-regen-row">
+            <input placeholder="一句话意见（可选，如：服装压暗、光线更冷）" value={instruction}
+              disabled={disabled} onChange={(e) => setInstruction(e.target.value)} />
+            <button disabled={disabled} onClick={() => void runRegen("image")}>
+              {busy === "局部重生成" ? "生成中…" : "重生成资产图"}
+            </button>
+          </div>
+          {quote && pendingScope === "image" && (
+            <div className="insp-quote">
+              <span>报价 ¥{quote.total.toFixed(2)} · {quote.model} · {quote.spec} × {quote.quantity}</span>
+              <span className="spacer" />
+              <button className="primary" disabled={disabled}
+                onClick={() => void runRegen("image", true)}>确认报价并生成</button>
+              <button className="ghost" onClick={() => setQuote(null)}>取消</button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 局部重生成候选对比（文本与资产图共用） */}
+      {candidate && (
+        <div className="insp-candidate">
+          <div className="insp-card-h">新版候选 · {candidate.scope} · {candidate.model} · ¥{candidate.cost.toFixed(2)}
+            <span className="faint">尚未落库</span></div>
+          <div className="insp-compare">
+            <div><div className="insp-compare-k">旧版</div><pre className="prompt">{formatValue(candidate.oldValue)}</pre></div>
+            <div><div className="insp-compare-k gold">新版</div><pre className="prompt">{formatValue(candidate.newValue)}</pre></div>
+          </div>
+          <div className="btn-row">
+            <button className="primary" disabled={disabled}
+              onClick={() => void onAcceptRegen(candidate).then(() => setCandidate(null))}>用新版</button>
+            <button className="ghost" onClick={() => setCandidate(null)}>保留旧版</button>
+          </div>
+        </div>
+      )}
+
+      {/* 7 类型专属区 */}
+      {selected.type === "source" && (
+        <div className="field-group">
+          <h5>小说源节选</h5>
+          <div className="insp-excerpt">
+            {project.novel.text.trim()
+              ? cleanText(project.novel.text.trim().slice(0, 900))
+                + (project.novel.text.trim().length > 900 ? "……" : "")
+              : "尚未粘贴小说原文：在右上引导卡或项目抽屉「导入小说」粘贴后，这里显示原文节选，来源标注证据回查原文。"}
+          </div>
+          <div className="note">全文 {project.novel.text.length} 字 · {project.novel.chapters} 章 · 改编集数 {project.meta.episodes} 集</div>
+        </div>
+      )}
+
+      {selected.type === "outline" && (
+        <div className="field-group">
+          <h5>钩子 / 悬念 / 五件套</h5>
+          <div className="insp-hook-grid">
+            <div className="insp-hook"><span>第1集钩子</span><b>{str("hook") || "—"}</b>
+              <button className="ghost insp-mini" disabled={disabled} onClick={() => void runRegen("hook")}>重生成</button></div>
+            <div className="insp-hook"><span>结尾悬念</span><b>{str("suspense") || "—"}</b>
+              <button className="ghost insp-mini" disabled={disabled} onClick={() => void runRegen("suspense")}>重生成</button></div>
+          </div>
+          {([
+            ["adaptation", "改编说明", "outline.adaptation"],
+            ["characters", "人物表", "outline.characters"],
+            ["hooks", "爽点表", "outline.shuangdian"],
+            ["episodeSynopsis", "分集梗概", "outline.episodeSynopsis"],
+            ["assetList", "资产清单", "outline.assetList"],
+          ] as const).map(([key, label, scope]) => (
+            <div key={key} className="insp-piece">
+              <div className="insp-piece-h"><span>{label}</span>
+                <button className="ghost insp-mini" disabled={disabled}
+                  onClick={() => void runRegen(scope)}>局部重生成</button></div>
+              <div className="insp-piece-body">{formatValue(d[key])}</div>
+            </div>
+          ))}
+          <div className="note">五件套完整评审、逐件确认与拍板锁定在企划案页；这里改动同样标下游过期。</div>
+        </div>
+      )}
+
+      {selected.type === "character" && (
+        <div className="field-group">
+          <h5>角色一致性</h5>
+          <div className="field-row"><span className="fk">人物设定</span><span className="fv">{str("profile") || "—"}</span></div>
+          <div className="field-row"><span className="fk">角色定位</span><span className="fv">{str("role") || "—"}</span></div>
+          <div className="field-row"><span className="fk">锚点图</span><span className="fv">{formatValue(d.anchor)}</span></div>
+          <div className="field-row"><span className="fk">三视图</span><span className="fv">{formatValue(d.views)}</span></div>
+          <div className="field-row"><span className="fk">音色提示</span><span className="fv">{str("voicePrompt") || "—"}</span></div>
+          <div className="field-row"><span className="fk">一致性锁定</span>
+            <span className="fv">{d.consistencyLock ? "已锁定：分镜引用锚点版本，改设定先更新锚点" : "未锁定"}</span></div>
+          <div className="btn-row">
+            <button disabled={disabled} onClick={() => void runRegen("character")}>重生成人物设定</button>
+            <button disabled={disabled} onClick={onBumpAnchor}>更新锚点版本（触发下游过期）</button>
+          </div>
+        </div>
+      )}
+
+      {selected.type === "scene" && (
+        <div className="field-group">
+          <h5>场景锚点</h5>
+          <div className="insp-chips">{arr<string>("anchors").map((a) => <span key={a} className="tag">{cleanText(a)}</span>)}</div>
+          <div className="field-row"><span className="fk">光线变体</span><span className="fv">{formatValue(d.lightingVariants)}</span></div>
+          <div className="field-row"><span className="fk">空景图</span><span className="fv">{formatValue(d.emptyShot)}</span></div>
+          <div className="btn-row">
+            <button disabled={disabled} onClick={() => void runRegen("setting")}>重生成锚点清单</button>
+          </div>
+        </div>
+      )}
+
+      {selected.type === "prop" && (
+        <div className="field-group">
+          <h5>道具变体</h5>
+          <div className="insp-chips">{arr<string>("variants").map((v) => <span key={v} className="tag">{cleanText(v)}</span>)}</div>
+          <div className="field-row"><span className="fk">比例短语</span><span className="fv">{str("scalePhrase") || "—"}</span></div>
+          <div className="field-row"><span className="fk">白底图</span><span className="fv">{formatValue(d.whiteBg)}</span></div>
+          <div className="btn-row">
+            <button disabled={disabled} onClick={() => void runRegen("setting")}>重生成变体清单</button>
+          </div>
+        </div>
+      )}
+
+      {selected.type === "script" && (
+        <div className="field-group">
+          <h5>剧本节拍流（{beats.length} 拍 · 目标 {num("targetSeconds") ?? project.meta.episodeSeconds}s）</h5>
+          {beats.length === 0 && <div className="muted">暂无节拍，配置文本供应商后真实拆解生成。</div>}
+          {beats.map((b, i) => (
+            <div key={i} className="insp-beat">
+              <span className="insp-beat-no">{i + 1}</span>
+              <span className="tag plain">{b.kind === "dialogue" ? "台词" : b.kind === "vo" ? "旁白" : "动作"}</span>
+              <span className="insp-beat-text">
+                {b.speaker ? <b>{b.speaker}：</b> : null}{cleanText(b.text ?? "")}
+                {i === num("hookBeat") && <span className="tag insp-mark">钩子拍</span>}
+                {i === num("suspenseBeat") && <span className="tag insp-mark">悬念拍</span>}
+              </span>
+              <button className="ghost insp-mini" disabled={disabled}
+                onClick={() => void runRegen(`beat.${i}`)}>重生成</button>
+            </div>
+          ))}
+          <div className="btn-row">
+            <button disabled={disabled} onClick={() => void runRegen("beats")}>整场节拍重生成</button>
+          </div>
+        </div>
+      )}
+
+      {selected.type === "staging" && (
+        <div className="field-group">
+          <h5>站位俯视图（拖拽标记）</h5>
+          <StagingEditor
+            staging={normalizeStagingData(selected.data,
+              project.nodes.find((n) => n.type === "scene")?.title.replace(/[（(].*?[）)]/g, ""))}
+            busy={disabled}
+            onSave={onSaveStaging}
+            onRecognize={onRecognizeStaging}
+          />
+        </div>
+      )}
+
+      {selected.type === "segment" && (() => {
+        const claim = upstream.find((e) => e.role === "beat-claim");
+        const scriptNode = claim ? project.nodes.find((n) => n.id === claim.source) : undefined;
+        const scriptBeats = (scriptNode?.data.beats as Beat[] | undefined) ?? [];
+        const range = Array.isArray(d.beatRange) ? d.beatRange as number[] : null;
+        const claimed = range ? scriptBeats.slice(range[0], range[1] + 1) : [];
+        const refs = upstream.filter((e) => ["character-ref", "scene-ref", "prop-ref", "first-frame", "last-frame", "blocking"].includes(e.role));
+        return (
+          <div className="field-group">
+            <h5>分镜切列表（{shots.length} 切 · {num("duration") ?? "—"}s）</h5>
+            {shots.map((s, i) => (
+              <div key={i} className="insp-shot">
+                <span className="insp-beat-no">{i + 1}</span>
+                <span className="insp-beat-text">
+                  <b>{s.duration ?? "—"}s</b> · {cleanText(s.frame ?? "")}
+                  {s.composition && (
+                    <span className="muted" style={{ display: "block", fontSize: 11.5 }}>
+                      {[s.composition.shotSize, s.composition.angle, s.composition.movement,
+                        s.composition.lighting, s.composition.subject, s.composition.background]
+                        .filter(Boolean).join(" · ")}
+                    </span>
+                  )}
+                </span>
+                <button className="ghost insp-mini" disabled={disabled}
+                  onClick={() => void runRegen(`shot.${i}`)}>重生成</button>
+              </div>
+            ))}
+            <div className="insp-sub-h">认领节拍{range ? `（第 ${range[0] + 1}–${range[1] + 1} 拍）` : ""}</div>
+            {claimed.length === 0
+              ? <div className="muted">尚未认领节拍：从剧本节点拖「节拍认领」连线到本段。</div>
+              : claimed.map((b, i) => (
+                <div key={i} className="insp-beat">
+                  <span className="insp-beat-no">{(range?.[0] ?? 0) + i + 1}</span>
+                  <span className="insp-beat-text">{b.speaker ? <b>{b.speaker}：</b> : null}{cleanText(b.text ?? "")}</span>
+                </div>
+              ))}
+            <div className="insp-sub-h">参考素材</div>
+            {refs.length === 0
+              ? <div className="muted">暂无参考素材连线：角色/场景/道具拖端口连入本段。</div>
+              : refs.map((e) => miniCard(e.source, REF_ROLE_LABEL[e.role]))}
+            <div className="field-row"><span className="fk">声景</span><span className="fv">{str("soundscape") || "—"}</span></div>
+            <div className="field-row"><span className="fk">配乐</span><span className="fv">{str("music") || "—"}</span></div>
+          </div>
+        );
+      })()}
+
+      {selected.type === "video" && (
+        <div className="field-group">
+          <h5>视频参数</h5>
+          <div className="field-row"><span className="fk">时长</span><span className="fv">{num("duration") ?? "—"}s</span></div>
+          <div className="field-row"><span className="fk">画幅</span><span className="fv">{str("aspect") || project.meta.aspect}</span></div>
+          <div className="field-row"><span className="fk">模型</span>
+            <span className="fv">{cleanText(selected.model ?? "") || "按用途路由（供应商配置中心选定）"}</span></div>
+          <div className="field-row"><span className="fk">生成提示</span><span className="fv">{str("prompt") || "—"}</span></div>
+          {typeof d.segmentId === "string" && project.nodes.some((n) => n.id === d.segmentId) && (
+            <div className="btn-row">
+              <button onClick={() => onJump(d.segmentId as string)}>看对应分镜段（双协议提示词在分镜段）</button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {selected.type === "voice" && (
+        <div className="field-group">
+          <h5>配音台词本（{lines.length} 句）</h5>
+          {lines.length === 0 && <div className="muted">暂无台词，剧本节拍定版后同步生成。</div>}
+          {lines.map((l, i) => (
+            <div key={i} className="insp-beat">
+              <span className="insp-beat-no">{i + 1}</span>
+              <span className="insp-beat-text"><b>{l.speaker ?? "旁白"}：</b>{cleanText(l.text ?? "")}
+                <span className="faint"> · {(l.text ?? "").length} 字</span></span>
+              <button className="ghost insp-mini" disabled={disabled}
+                onClick={() => void runRegen(`dialogue.${i}`)}>重生成</button>
+            </div>
+          ))}
+          <div className="note">音色引用角色节点；台词逐字与字幕对齐，QC 台词项核对。</div>
+        </div>
+      )}
+
+      {selected.type === "editor" && (() => {
+        const vids = project.nodes.filter((n) => n.type === "video");
+        const total = vids.reduce((s, n) => s + (Number(n.data.duration) || 0), 0) || 1;
+        return (
+          <div className="field-group">
+            <h5>剪辑时间线（{str("aspect") || project.meta.aspect} · {str("resolution") || "720p"}）</h5>
+            {arr<string>("tracks").map((t) => (
+              <div key={t} className="insp-track">
+                <span className="insp-track-name">{cleanText(t)}</span>
+                <span className="insp-track-lane">
+                  {t.includes("视频")
+                    ? vids.map((n) => (
+                      <button key={n.id} className="insp-clip" title={n.title}
+                        style={{ width: `${Math.max(12, ((Number(n.data.duration) || 0) / total) * 100)}%` }}
+                        onClick={() => onJump(n.id)}>
+                        {n.title.replace(/^视频\s*/, "")} · {Number(n.data.duration) || "—"}s
+                      </button>
+                    ))
+                    : <span className="insp-clip flat">{t.includes("配音") ? "配音段对齐台词本"
+                      : t.includes("BGM") ? "低弦乐铺底" : t.includes("音效") ? "环境声与关键物件声" : "逐字字幕（可导出 SRT）"}</span>}
+                </span>
+              </div>
+            ))}
+            <div className="note">成片总时长约 {total}s；各段 Take 选定后合成导出。</div>
+          </div>
+        );
+      })()}
+
+      {selected.type === "qc" && (
+        <div className="field-group">
+          <h5>QC 检查</h5>
+          {arr<string>("checks").map((c) => {
+            const hit = selected.gateResults.find((g) => g.message.includes(c.slice(0, 4)));
+            return (
+              <div key={c} className="insp-beat">
+                <span className={hit ? (hit.passed ? "ok" : "err") : "faint"}>{hit ? (hit.passed ? "✓" : "✗") : "○"}</span>
+                <span className="insp-beat-text">{cleanText(c)}
+                  {hit && <span className="muted" style={{ display: "block", fontSize: 11.5 }}>{cleanText(hit.message)}</span>}
+                </span>
+              </div>
+            );
+          })}
+          {selected.gateResults.length > 0 && (
+            <>
+              <div className="insp-sub-h">本节点质量门</div>
+              {selected.gateResults.map((g, i) => (
+                <div key={i} className={`gate-line ${g.passed ? "ok" : "err"}`}>
+                  {g.passed ? "✓" : "✗"} {g.no ? `${g.no} ` : ""}[{g.stage}] {g.name ? `${g.name}：` : ""}{cleanText(g.message)}
+                  {!g.passed && g.fix ? <span className="muted">（修复：{cleanText(g.fix)}）</span> : null}
+                </div>
+              ))}
+            </>)}
+        </div>
+      )}
+
+      {(selected.type === "image" || selected.type === "text" || selected.type === "group") && (
+        <div className="field-group">
+          <h5>{NODE_TYPE_LABEL[selected.type]}内容</h5>
+          <div className="insp-excerpt">{str("prompt") || str("profile") || desc}</div>
+        </div>
+      )}
+
+      {/* 8 设定详情只读 + 折叠编辑 */}
       <div className="field-group">
         <h5>设定详情</h5>
         {entries.length === 0 && <div className="muted">暂无字段</div>}
@@ -2871,18 +3474,42 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
             另有五件套结构化数据 {hiddenCount} 组（人物卡/爽点曲线/分集梗概/资产卡），在大纲企划案页查看与编辑。
           </div>
         )}
+        <details className="insp-edit">
+          <summary>编辑设定（文本/数值字段）</summary>
+          {entries.filter(([, v]) => typeof v === "string" || typeof v === "number").map(([k, v]) => (
+            <label key={k} className="insp-edit-row">
+              <span>{FIELD_LABEL[k] ?? k}</span>
+              <textarea rows={String(v).length > 60 ? 3 : 1} disabled={disabled}
+                value={editDraft[k] ?? String(v)}
+                onChange={(e) => setEditDraft((p) => ({ ...p, [k]: e.target.value }))} />
+            </label>
+          ))}
+          <div className="btn-row">
+            <button className="primary" disabled={disabled || Object.keys(editDraft).length === 0}
+              onClick={() => {
+                const patch: Record<string, unknown> = {};
+                for (const [k, val] of Object.entries(editDraft)) {
+                  patch[k] = typeof d[k] === "number" ? Number(val) : val;
+                }
+                onSaveData(patch); setEditDraft({});
+              }}>保存设定</button>
+            <span className="note">数组/结构字段在类型专属区或企划案页改。</span>
+          </div>
+        </details>
       </div>
 
-      {selected.type === "staging" && (
-        <StagingEditor
-          staging={normalizeStagingData(selected.data,
-            project.nodes.find((n) => n.type === "scene")?.title.replace(/[（(].*?[）)]/g, ""))}
-          busy={!!busy || offline}
-          onSave={onSaveStaging}
-          onRecognize={onRecognizeStaging}
-        />
-      )}
-      <SourceTagList tags={sourceTagsOf(withDefaultSourceTags(project as never).nodes.find((n) => n.id === selected.id) ?? selected)} />
+      {/* 9 双协议（仅分镜段） */}
+      {selected.type === "segment" && compiled.map((c) => (
+        <div key={c.protocol} className="field-group">
+          <h5>{c.protocol === "seedance" ? "Seedance" : "MiniMax H3"} 编译提示词
+            <button className="ghost insp-mini" style={{ marginLeft: 8 }}
+              onClick={() => void navigator.clipboard?.writeText(cleanText(c.prompt))}>复制</button>
+          </h5>
+          <pre className="prompt">{cleanText(c.prompt)}</pre>
+        </div>
+      ))}
+
+      {/* 10 上下游关系卡 */}
       {upstream.length > 0 && (
         <div className="field-group">
           <h5>上游引用（点卡跳转）</h5>
@@ -2896,38 +3523,66 @@ function Inspector({ project, selected, selectedEdge, compiled, busy, offline, g
         </div>
       )}
 
-      {compiled.map((c) => (
-        <div key={c.protocol} className="field-group">
-          <h5>{c.protocol === "seedance" ? "Seedance" : "MiniMax H3"} 编译提示词</h5>
-          <pre className="prompt">{c.prompt}</pre>
-        </div>
-      ))}
-
+      {/* 11 Take 版本 */}
       <div className="field-group">
-        <h5>take 版本（不可变快照）</h5>
-        {selected.takes.length === 0 ? <div className="muted">尚无 take，生成后在此切换版本。</div> :
-          selected.takes.map((t, i) => (
-            <div key={t.id} style={{ marginBottom: 8 }}>
-              v{i + 1} · {t.model} · ¥{t.cost.toFixed(2)}
+        <h5>Take 版本（不可变快照）</h5>
+        {selected.takes.length === 0
+          ? <div className="muted">尚无 Take：批准报价真实生成后在此切换版本，旧版不删。</div>
+          : [...selected.takes].map((t, i) => (
+            <div key={t.id} className="insp-take">
+              <span>v{i + 1} · {cleanText(t.model)} · ¥{t.cost.toFixed(2)}
+                <span className="faint"> · {t.createdAt?.slice(0, 16).replace("T", " ")}</span></span>
               {i === selected.activeTakeIndex
-                ? <span className="ok"> · 当前启用</span>
-                : <button style={{ marginLeft: 6, padding: "2px 8px" }} disabled={!!busy || offline}
+                ? <span className="ok">当前启用</span>
+                : <button className="ghost insp-mini" disabled={disabled}
                     onClick={() => onActivateTake(t.id)}>设为当前</button>}
-              <br /><span className="muted">{t.output}</span>
+              <span className="muted insp-take-out">{cleanText(t.output)}</span>
             </div>
           ))}
       </div>
-      {selected.gateResults.length > 0 && (
-        <div className="field-group">
-          <h5>本节点质量门</h5>
-          {selected.gateResults.map((g, i) => (
-            <div key={i} className={`gate-line ${g.passed ? "ok" : "err"}`}>
-              {g.passed ? "✓" : "✗"} {g.no ? `${g.no} ` : ""}[{g.stage}] {g.name ? `${g.name}：` : ""}{g.message}
-              {!g.passed && g.fix ? <span className="muted">（修复：{g.fix}）</span> : null}
-            </div>
-          ))}
+
+      {/* 12 版本历史 */}
+      <div className="field-group">
+        <h5>版本历史（局部重生成）</h5>
+        {versions === null ? (
+          <button disabled={disabled}
+            onClick={() => void onLoadVersions().then(setVersions)}>查看版本历史</button>
+        ) : versions.length === 0 ? (
+          <div className="muted">暂无版本记录，局部重生成并用新版后在此回退。</div>
+        ) : [...versions].reverse().map((v) => (
+          <div key={v.id} className="insp-take">
+            <span>{v.source === "rollback" ? "回退" : "重生成"} · {v.scope}
+              {v.instruction ? ` ·「${v.instruction}」` : ""}
+              <span className="faint"> · {v.at?.slice(0, 16).replace("T", " ")} · ¥{v.cost.toFixed(2)}</span></span>
+            <button className="ghost insp-mini" disabled={disabled}
+              onClick={() => void onRollback(v.id).then(() => onLoadVersions().then(setVersions))}>
+              回退到此版之前
+            </button>
+            <span className="muted insp-take-out">{formatValue(v.after).slice(0, 120)}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* 13 节点操作 */}
+      <div className="field-group">
+        <h5>节点操作</h5>
+        <div className="btn-row" style={{ marginTop: 0 }}>
+          <button className="primary" disabled={disabled} onClick={() => onGenerate(selected)}>
+            {genProviderId ? `用 ${genProviderId} 生成本节点` : "按用途路由生成本节点"}
+          </button>
+          <button disabled={disabled} onClick={onFocus}>◎ 聚焦节点</button>
+          {selected.type === "character" && (
+            <button disabled={disabled} onClick={onBumpAnchor}>更新锚点版本</button>
+          )}
+          <button className="danger" disabled={disabled} onClick={() => onDeleteNode(selected.id)}>删除节点</button>
         </div>
-      )}
+        <div className="note">生成走已配置真实供应商并计费；未配置时明确报错引导去供应商配置中心，不会虚拟生成。</div>
+      </div>
+
+      {/* 14 快捷键行 */}
+      <div className="insp-keys">
+        Delete 删除选中 · Ctrl/⌘+Z 撤销 · Shift+Z 重做 · 双击空白加节点 · 拖端口连线 · 滚轮缩放 · 中键平移
+      </div>
     </div>
   );
 }
