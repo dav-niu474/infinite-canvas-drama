@@ -2,8 +2,10 @@
  * GitHub / Google OAuth 一键登录注册（Workers 兼容，只用 fetch + WebCrypto）。
  *
  * 配置（环境变量 / Worker Secrets，见 docs/登录与OAuth.md）：
- *   GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET
- *   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET
+ *   OAUTH_GITHUB_CLIENT_ID / OAUTH_GITHUB_CLIENT_SECRET
+ *   OAUTH_GOOGLE_CLIENT_ID / OAUTH_GOOGLE_CLIENT_SECRET
+ *   （GitHub Secrets 禁止 GITHUB_ 前缀，故统一 OAUTH_ 前缀；
+ *     旧名 GITHUB_CLIENT_ID 等仍兼容读取，新名优先）
  *   APP_BASE_URL（可选，回调域名与请求域名不一致时覆盖，如绑自定义域名）
  * 未配置的供应商：前端按钮禁用并提示未配置，授权路由跳回登录页报错。
  *
@@ -28,8 +30,8 @@ interface ProviderConfig {
 
 function providerConfig(provider: OAuthProvider): ProviderConfig | null {
   if (provider === "github") {
-    const clientId = process.env.GITHUB_CLIENT_ID;
-    const clientSecret = process.env.GITHUB_CLIENT_SECRET;
+    const clientId = process.env.OAUTH_GITHUB_CLIENT_ID || process.env.GITHUB_CLIENT_ID;
+    const clientSecret = process.env.OAUTH_GITHUB_CLIENT_SECRET || process.env.GITHUB_CLIENT_SECRET;
     if (!clientId || !clientSecret) return null;
     return {
       clientId, clientSecret,
@@ -37,8 +39,8 @@ function providerConfig(provider: OAuthProvider): ProviderConfig | null {
       scope: "read:user user:email",
     };
   }
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const clientId = process.env.OAUTH_GOOGLE_CLIENT_ID || process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.OAUTH_GOOGLE_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET;
   if (!clientId || !clientSecret) return null;
   return {
     clientId, clientSecret,

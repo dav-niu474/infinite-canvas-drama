@@ -59,8 +59,8 @@ curl https://infinite-canvas-drama.<你的子域>.workers.dev/api/health
 | `SESSION_SECRET` | **必填**，登录会话签名密钥（Worker secret，流水线自动上传）；改它全部会话失效 |
 | `ICD_ADMIN_PASSWORD` | **必填**，预置管理员 `dada` 初始密码（Worker secret）；首次启动自动创建，改密后失效 |
 | `ICD_ALLOW_REGISTER` | 公开注册默认开（邮箱/GitHub/Google），`false` 关闭 |
-| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub 一键登录（可选，见 docs/登录与OAuth.md） |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google 一键登录（可选，见 docs/登录与OAuth.md） |
+| `OAUTH_GITHUB_CLIENT_ID` / `OAUTH_GITHUB_CLIENT_SECRET` | GitHub 一键登录（可选，见 docs/登录与OAuth.md） |
+| `OAUTH_GOOGLE_CLIENT_ID` / `OAUTH_GOOGLE_CLIENT_SECRET` | Google 一键登录（可选，见 docs/登录与OAuth.md） |
 | `ICD_BASIC_AUTH_PASSWORD` | 可选 Basic Auth 外层门禁，默认关 |
 
 ## 安全（重要）

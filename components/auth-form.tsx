@@ -79,10 +79,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         <div className="auth-oauth">
           {oauth.github
             ? <a className="auth-oauth-btn" href={oauthHref("github")}><GithubIcon />GitHub 一键{mode === "register" ? "注册" : "登录"}</a>
-            : <span className="auth-oauth-btn disabled" title="管理员未配置 GITHUB_CLIENT_ID/SECRET"><GithubIcon />GitHub 未配置</span>}
+            : <span className="auth-oauth-btn disabled" title="管理员未配置 OAUTH_GITHUB_CLIENT_ID/SECRET"><GithubIcon />GitHub 未配置</span>}
           {oauth.google
             ? <a className="auth-oauth-btn" href={oauthHref("google")}><GoogleIcon />Google 一键{mode === "register" ? "注册" : "登录"}</a>
-            : <span className="auth-oauth-btn disabled" title="管理员未配置 GOOGLE_CLIENT_ID/SECRET"><GoogleIcon />Google 未配置</span>}
+            : <span className="auth-oauth-btn disabled" title="管理员未配置 OAUTH_GOOGLE_CLIENT_ID/SECRET"><GoogleIcon />Google 未配置</span>}
         </div>
         <div className="auth-divider"><span>或用邮箱</span></div>
         <label>{mode === "register" ? "邮箱" : "邮箱或用户名"}
