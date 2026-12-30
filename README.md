@@ -21,6 +21,26 @@
 
 ---
 
+## 产品展示
+
+<img src="docs/show-home.jpg" width="100%" alt="片单首页" />
+<sub>片单首页：电影推广式海报卡</sub>
+
+<img src="docs/show-outline.jpg" width="100%" alt="企划案九页" />
+<sub>企划案九页：封面到拍板，逐章确认</sub>
+
+<img src="docs/show-canvas.jpg" width="100%" alt="无限画布" />
+<sub>无限画布：一集一画布，十阶段节点</sub>
+
+<img src="docs/show-inspector.jpg" width="100%" alt="节点检查器" />
+<sub>节点检查器：四格三视图、完整提示词</sub>
+
+<img src="docs/show-episodes.jpg" width="100%" alt="分集生产" />
+<sub>分集生产：每集梗概、钩子、悬念</sub>
+
+<img src="docs/show-providers.jpg" width="100%" alt="供应商配置" />
+<sub>供应商配置一次：填 Key 拉模型，先报价后生成</sub>
+
 ## 这是什么
 
 duanjuai 是一套 **AI 小说到短剧的一站式生产台**。它不把生成藏在黑盒里：
